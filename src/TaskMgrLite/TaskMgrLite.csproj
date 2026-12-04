@@ -29,4 +29,9 @@
     <Resource Include="Assets\app.ico" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 独立测试工程需要访问 MetricsNative / DxCoreGpuMonitor / ParseInto 等内部实现 -->
+    <InternalsVisibleTo Include="TaskMgrLite.Tests" />
+  </ItemGroup>
+
 </Project>

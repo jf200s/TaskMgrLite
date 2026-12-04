@@ -5,7 +5,7 @@ namespace TaskMgrLite.Core;
 
 /// <summary>
 /// “打开文件所在位置”的纯逻辑部分。
-/// BuildSelectArguments 单独抽出来，selftest 可以验证带空格路径的引号处理。
+/// BuildSelectArguments 单独抽出来，测试工程可以验证带空格路径的引号处理。
 /// </summary>
 public static class ExplorerLauncher
 {

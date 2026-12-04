@@ -1,0 +1,33 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TaskMgrLite", "src\TaskMgrLite\TaskMgrLite.csproj", "{09190094-4AA7-4381-BEE0-0266231D0103}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TaskMgrLite.Tests", "tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj", "{307DA569-1FB2-4664-965A-BC4E7CCD316B}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ShellMcp", "tools\ShellMcp\ShellMcp.csproj", "{96AC4877-1B36-4FED-8EC7-525CB0C6D98D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{09190094-4AA7-4381-BEE0-0266231D0103}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{09190094-4AA7-4381-BEE0-0266231D0103}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{09190094-4AA7-4381-BEE0-0266231D0103}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{09190094-4AA7-4381-BEE0-0266231D0103}.Release|Any CPU.Build.0 = Release|Any CPU
+		{307DA569-1FB2-4664-965A-BC4E7CCD316B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{307DA569-1FB2-4664-965A-BC4E7CCD316B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{307DA569-1FB2-4664-965A-BC4E7CCD316B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{307DA569-1FB2-4664-965A-BC4E7CCD316B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{96AC4877-1B36-4FED-8EC7-525CB0C6D98D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{96AC4877-1B36-4FED-8EC7-525CB0C6D98D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{96AC4877-1B36-4FED-8EC7-525CB0C6D98D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{96AC4877-1B36-4FED-8EC7-525CB0C6D98D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <!-- WPF SDK 默认把 Exe 推断成 WinExe；测试 runner 需要控制台输出和退出码。 -->
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+
+    <AssemblyName>TaskMgrLite.Tests</AssemblyName>
+    <!-- 测试源码沿用 TaskMgrLite.Core 命名空间，避免移动 2.4k 行时做纯改名改动；
+         程序集边界由 AssemblyName 和 InternalsVisibleTo 保证。 -->
+
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\TaskMgrLite\TaskMgrLite.csproj" />
+  </ItemGroup>
+
+</Project>

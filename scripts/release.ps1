@@ -11,6 +11,8 @@ $ErrorActionPreference = 'Stop'
 
 $root  = Split-Path -Parent $PSScriptRoot
 $proj  = Join-Path $root 'src\TaskMgrLite\TaskMgrLite.csproj'
+$testsProj = Join-Path $root 'tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj'
+$testsExe  = Join-Path $root 'tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Tests.exe'
 $dist  = Join-Path $root 'dist'
 $stage = Join-Path $dist 'TaskMgrLite-win-x64'
 $zip   = Join-Path $dist ("TaskMgrLite-win-x64-{0}.zip" -f ($Version -replace '[^0-9A-Za-z._-]', '-'))
@@ -38,14 +40,19 @@ $exe = Join-Path $stage 'TaskMgrLite.exe'
 if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
 
 if (-not $SkipTests) {
+    Write-Host "`n== build tests ==" -ForegroundColor Cyan
+    dotnet build $testsProj -c Release -v minimal
+    if ($LASTEXITCODE -ne 0) { throw 'tests build failed' }
+    if (-not (Test-Path $testsExe)) { throw "missing tests exe: $testsExe" }
+
     Write-Host "`n== selftest ==" -ForegroundColor Cyan
-    $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
+    $p = Start-Process -FilePath $testsExe -ArgumentList '--selftest' -Wait -PassThru
     Write-Host "selftest exit=$($p.ExitCode)"
     if ($p.ExitCode -ne 0) { throw 'selftest failed' }
 
     foreach ($diag in @('--diag-round3', '--diag-round4', '--diag-perf')) {
         Write-Host "`n== $diag ==" -ForegroundColor Cyan
-        $p = Start-Process -FilePath $exe -ArgumentList $diag -Wait -PassThru
+        $p = Start-Process -FilePath $testsExe -ArgumentList $diag -Wait -PassThru
         Write-Host "$diag exit=$($p.ExitCode)"
         if ($p.ExitCode -ne 0) { throw "$diag failed" }
     }
@@ -68,7 +75,7 @@ if ($Ui) {
 }
 
 Write-Host "`n== strip build artifacts ==" -ForegroundColor Cyan
-# --selftest may create logs next to the exe; package must not ship them.
+# Defensive cleanup: the release package must not contain logs or symbols.
 Get-ChildItem -Path $stage -Recurse -File -Force -Include *.pdb,*.xml,*.log,*.iobj,*.ipdb,*.lib,*.exp |
     Remove-Item -Force
 $logs = Join-Path $stage 'logs'

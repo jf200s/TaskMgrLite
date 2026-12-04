@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $proj = Join-Path $root 'src\TaskMgrLite\TaskMgrLite.csproj'
+$testsProj = Join-Path $root 'tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj'
 $out  = Join-Path $root 'publish'
 
 Write-Host '== SDK ==' -ForegroundColor Cyan
@@ -31,6 +32,11 @@ dotnet publish $proj -c Release -r win-x64 --self-contained true `
     -p:GenerateDocumentationFile=false `
     -o $out -v minimal
 if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
+
+Write-Host "`n== build tests (Release) ==" -ForegroundColor Cyan
+# Tests/diagnostics never go into publish; built locally and in CI only.
+dotnet build $testsProj -c Release -v minimal
+if ($LASTEXITCODE -ne 0) { throw 'tests build failed' }
 
 $exe = Join-Path $out 'TaskMgrLite.exe'
 $size = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum

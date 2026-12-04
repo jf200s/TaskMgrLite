@@ -4,13 +4,86 @@ on:
   push:
     branches: [main, TaskMgrLite-Plus]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      run_diagnostics:
+        description: 'Run slow --diag-perf/round3/round4 diagnostics'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
+    name: Build and self-test
     runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # global.json pins 11.0.100 with rollForward=latestFeature, so any 11.0.x
+      # SDK satisfies it. Zero NuGet packages means there is no package cache
+      # worth restoring; dotnet build still does an implicit restore.
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Show SDK
+        shell: pwsh
+        run: dotnet --version
+
+      - name: File size guard
+        shell: pwsh
+        run: ./scripts/check-file-size.ps1
+
+      - name: Build app
+        shell: pwsh
+        run: dotnet build src/TaskMgrLite/TaskMgrLite.csproj -c Release -v minimal
+
+      - name: Build tests
+        shell: pwsh
+        run: dotnet build tests/TaskMgrLite.Tests/TaskMgrLite.Tests.csproj -c Release -v minimal
+
+      # The test host is a console app (DisableWinExeOutputInference) and the
+      # self-test suite only touches view-model/static code, so it runs on the
+      # headless CI desktop without creating windows.
+      - name: Self test
+        shell: pwsh
+        run: |
+          $exe = "tests/TaskMgrLite.Tests/bin/Release/net11.0-windows/TaskMgrLite.Tests.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          & $exe --selftest
+          $code = $LASTEXITCODE
+          Write-Host "selftest exit code: $code"
+          if ($code -ne 0) { throw "selftest failed with exit code $code" }
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-failure-logs-${{ github.run_attempt }}
+          path: |
+            tests/TaskMgrLite.Tests/bin/Release/net11.0-windows/logs/run.log
+            src/TaskMgrLite/bin/Release/net11.0-windows/logs/run.log
+            ${{ runner.temp }}/TaskMgrLite/run.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Diagnostics inspect native struct layout, frame contracts, real allocation
+  # counts and SMBIOS/DXCore fallbacks. They are timing/hardware sensitive, so
+  # they never gate pull requests and only run on manual dispatch.
+  diagnostics:
+    name: Diagnostics (manual)
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.run_diagnostics == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -20,32 +93,35 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
-      - name: File size guard
+      - name: Build app
         shell: pwsh
-        run: ./scripts/check-file-size.ps1
-
-      - name: Build
         run: dotnet build src/TaskMgrLite/TaskMgrLite.csproj -c Release -v minimal
 
-      - name: Self test
+      - name: Build tests
+        shell: pwsh
+        run: dotnet build tests/TaskMgrLite.Tests/TaskMgrLite.Tests.csproj -c Release -v minimal
+
+      - name: Run diagnostics
         shell: pwsh
         run: |
-          $exe = "src/TaskMgrLite/bin/Release/net11.0-windows/TaskMgrLite.exe"
-          $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "selftest failed with exit code $($p.ExitCode)" }
+          $exe = "tests/TaskMgrLite.Tests/bin/Release/net11.0-windows/TaskMgrLite.Tests.exe"
+          if (-not (Test-Path $exe)) { throw "missing $exe" }
+          foreach ($arg in '--diag-perf', '--diag-round3', '--diag-round4') {
+              Write-Host "::group::$arg"
+              & $exe $arg
+              $code = $LASTEXITCODE
+              Write-Host "::endgroup::"
+              if ($code -ne 0) { throw "$arg failed with exit code $code" }
+          }
 
-      # 原生布局、首帧契约、稳态 0 分配、SMBIOS/DXGI 降级
-      - name: Perf contract
-        shell: pwsh
-        run: |
-          $exe = "src/TaskMgrLite/bin/Release/net11.0-windows/TaskMgrLite.exe"
-          $p = Start-Process -FilePath $exe -ArgumentList '--diag-perf' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "perf diagnostics failed with exit code $($p.ExitCode)" }
-
-      - name: Upload run log on failure
+      - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: run-log
-          path: src/TaskMgrLite/bin/Release/net11.0-windows/logs/run.log
+          name: diagnostics-logs-${{ github.run_attempt }}
+          path: |
+            tests/TaskMgrLite.Tests/bin/Release/net11.0-windows/logs/run.log
+            src/TaskMgrLite/bin/Release/net11.0-windows/logs/run.log
+            ${{ runner.temp }}/TaskMgrLite/run.log
           if-no-files-found: ignore
+          retention-days: 7
