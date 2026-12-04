@@ -152,8 +152,9 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 .\scripts\release.ps1 -Version 0.1.01 -Ui
 ```
 
-测试工程只有一个控制台工程 `tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj`，通过
-`InternalsVisibleTo` 访问主程序的内部实现；用例与断言是仓库自带的，不引入任何 NuGet 包。
+不依赖 WPF 的采集/解析代码在 `src\TaskMgrLite.Core` 类库，主程序通过 `ProjectReference` 引用；
+测试工程只有一个控制台工程 `tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj`，当前仍引用主程序，通过
+`InternalsVisibleTo` 访问主程序和类库的内部实现；用例与断言是仓库自带的，不引入任何 NuGet 包。
 它和主程序一样只支持 Windows x64，构建/运行需要 .NET 11 SDK（含 Desktop Runtime）。
 `build.ps1` 只把主程序 publish 到 `publish\`，测试产物留在 `tests\...\bin\`，不会进入发布包。
 

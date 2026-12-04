@@ -1,4 +1,4 @@
-# 文件规模与拆分标准
+﻿# 文件规模与拆分标准
 
 目标：阻止新的“巨型文件”出现，并让存量超标文件只能缩小、不能继续变大。
 
@@ -51,7 +51,7 @@ tests/TaskMgrLite.Tests/SelfTest.Tree.cs=831
   1. 测试套件按领域物理拆分（`SelfTest.Tree.cs` 等）；
   2. 极强耦合、无法独立成类型的实现细节，且文件名必须是 `Type.Part.cs`。
 - UI 代码：一个 `UserControl` 一个视图文件；共享样式放 `Themes/`；code-behind 只做控件事件接线，不写数据逻辑。
-- 纯逻辑优先放 `Core/`，可被测试工程覆盖；UI 只做绑定、Diff 和调度。
+- 纯逻辑优先放 `src/TaskMgrLite.Core/`，可被测试工程覆盖；UI 只做绑定、Diff 和调度。
 - 不以“少几个文件”为目标；文件数量增加但职责清楚，是可接受的交换。
 
 ## 检查方式
@@ -67,7 +67,7 @@ tests/TaskMgrLite.Tests/SelfTest.Tree.cs=831
 手动查看当前最大文件：
 
 ```powershell
-Get-ChildItem src\TaskMgrLite -Recurse -File -Include *.cs,*.xaml |
+Get-ChildItem src -Recurse -File -Include *.cs,*.xaml |
   Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
   ForEach-Object {
     [pscustomobject]@{
