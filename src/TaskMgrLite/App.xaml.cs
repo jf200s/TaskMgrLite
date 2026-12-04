@@ -46,6 +46,8 @@ public partial class App : Application
             Log.Initialize(attachConsole: true);
             Log.WriteLine("[boot] 测试/诊断模式已移至 TaskMgrLite.Tests.exe，请运行独立测试工程");
             Log.Flush();
+            // 显式写入进程退出码，避免只依赖 Shutdown 参数在关闭路径中的传递。
+            Environment.ExitCode = 2;
             Shutdown(2);
             return;
         }
