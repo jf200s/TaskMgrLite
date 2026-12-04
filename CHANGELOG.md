@@ -10,6 +10,7 @@
 - CI 必过任务只执行文件规模检查、主程序/测试工程构建与 `--selftest`；`--diag-perf` / `--diag-round3` / `--diag-round4` 改为 `workflow_dispatch` 手动触发，失败时上传主程序与测试工程日志。
 - 测试工程通过 `InternalsVisibleTo` 访问主程序内部实现；`--diag-round4` 的自路径断言改为匹配当前测试宿主。
 - `check-file-size.ps1` 纳入 `tests/**/*.cs`，`SelfTest.Tree.cs` 的棘轮基线随文件迁移。
+- 不依赖 WPF 的 Core/Interop 下沉为 `src/TaskMgrLite.Core` 类库，主程序通过项目引用使用；测试工程暂继续引用主程序，行为不变。
 
 ## [0.1.05] - 2026-11-27
 

@@ -44,7 +44,7 @@ if (Test-Path $baselinePath) {
 $seenBaseline = @{}
 
 $files = New-Object System.Collections.Generic.List[System.IO.FileInfo]
-Get-ChildItem (Join-Path $root 'src\TaskMgrLite') -Recurse -File | Where-Object {
+Get-ChildItem (Join-Path $root 'src') -Recurse -File | Where-Object {
     $_.FullName -notmatch '\\(bin|obj)\\' -and $_.Extension -in '.cs', '.xaml'
 } | ForEach-Object { $files.Add($_) }
 Get-ChildItem (Join-Path $root 'tests') -Recurse -File | Where-Object {

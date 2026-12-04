@@ -30,7 +30,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- 独立测试工程需要访问 MetricsNative / DxCoreGpuMonitor / ParseInto 等内部实现 -->
+    <ProjectReference Include="..\TaskMgrLite.Core\TaskMgrLite.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 测试工程仍访问 App.ResolveUseRealData / MainViewModel.ShouldLoadNative / ElevationHelper.BuildArguments -->
     <InternalsVisibleTo Include="TaskMgrLite.Tests" />
   </ItemGroup>
 

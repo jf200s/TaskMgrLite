@@ -4,6 +4,7 @@
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
+$coreProj = Join-Path $root 'src\TaskMgrLite.Core\TaskMgrLite.Core.csproj'
 $proj = Join-Path $root 'src\TaskMgrLite\TaskMgrLite.csproj'
 $testsProj = Join-Path $root 'tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj'
 $out  = Join-Path $root 'publish'
@@ -12,6 +13,10 @@ Write-Host '== SDK ==' -ForegroundColor Cyan
 dotnet --version
 dotnet --list-sdks
 dotnet --info | Select-String -Pattern 'RID:' | ForEach-Object { $_.Line }
+
+Write-Host "`n== build core (Release) ==" -ForegroundColor Cyan
+dotnet build $coreProj -c Release -v minimal
+if ($LASTEXITCODE -ne 0) { throw 'core build failed' }
 
 Write-Host "`n== build (Release) ==" -ForegroundColor Cyan
 dotnet build $proj -c Release -v minimal
