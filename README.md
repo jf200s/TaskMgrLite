@@ -25,7 +25,7 @@
 - **树形键盘**：Left 折叠、Right 展开，不引入 TreeView。
 - **提权状态恢复**：提权重启前保存搜索词、折叠集合、视图模式和列排序，新进程恢复。
 - **Windows 11 外观**：DWM 圆角 + Mica（90% 暗色罩层），失败自动回退纯暗色；交替行背景提升长列表可读性。
-- **无依赖自检**：`--selftest` 覆盖树、折叠、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离等 **72 个用例**。
+- **零依赖测试工程**：独立 `tests\TaskMgrLite.Tests` 用自带断言 runner 覆盖树、折叠、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离等 **72 个用例**；不随发布包分发，也不引入 xUnit/MSTest 等 NuGet 包。
 
 ## 性能视图预览
 
@@ -63,10 +63,6 @@ D:\path\to\TaskMgrLite.exe
 | `--real` | 使用真实进程数据（默认行为，保留以兼容旧快捷方式和脚本） |
 | `--fake` | 假数据压测模式（400 行），不与 `--real` 同时使用时生效 |
 | `--stats` | 每 2 秒输出专用工作集/工作集/私有提交/GC/句柄/分配速率 |
-| `--selftest` | 不创建窗口，运行纯逻辑自检并返回退出码 |
-| `--diag-round3` | 真实内核路径诊断：读命令行、PID 复用保护、单杀/受控进程树杀 |
-| `--diag-round4` | 真实路径/用户名读取、Explorer 参数校验、手动刷新唤醒 |
-| `--diag-perf` | 原生结构布局、首/次帧契约、稳态零分配、SMBIOS/DXCore 降级检查 |
 | `--probe-exit` | 启动 3 秒后自动退出，用于启动测量 |
 
 示例：
@@ -74,11 +70,22 @@ D:\path\to\TaskMgrLite.exe
 ```powershell
 .\TaskMgrLite.exe --stats
 .\TaskMgrLite.exe --fake
-.\TaskMgrLite.exe --selftest
-.\TaskMgrLite.exe --diag-round3
-.\TaskMgrLite.exe --diag-round4
-.\TaskMgrLite.exe --diag-perf
 ```
+
+### 测试与诊断
+
+测试与诊断代码已拆分到独立工程 `tests\TaskMgrLite.Tests`，不进入发布包。先执行
+`.\scripts\build.ps1` 或 `.\scripts\check.ps1`，再运行：
+
+```powershell
+$tests = '.\tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Tests.exe'
+& $tests --selftest      # 72 个纯逻辑用例
+& $tests --diag-round3   # 命令行读取、PID 复用保护、受控进程树杀
+& $tests --diag-round4   # 全路径/用户名读取、Explorer 参数校验、刷新唤醒
+& $tests --diag-perf     # 原生布局、帧契约、稳态零分配、SMBIOS/DXCore 降级
+```
+
+主程序不再包含这些入口：`TaskMgrLite.exe --selftest` 等旧参数会提示迁移并以退出码 2 结束。
 
 ## 使用说明
 
@@ -130,10 +137,10 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 ## 构建、测试、发布
 
 ```powershell
-# 日常构建 + 自包含 R2R 发布到 publish\
+# 日常构建 + 测试工程构建 + 自包含 R2R 发布到 publish\
 .\scripts\build.ps1
 
-# 自检 + diag + 启动测量
+# 自检 + diag + 启动测量（测试工程自动构建）
 .\scripts\check.ps1 -StartupRuns 10
 
 # 加上树形/平铺选中与右键菜单 UI 自动化
@@ -143,7 +150,12 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 .\scripts\release.ps1 -Version 0.1.01 -Ui
 ```
 
-`release.ps1` 会清空 staging、重新 publish、跑 selftest 与 diag、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。
+测试工程只有一个控制台工程 `tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj`，通过
+`InternalsVisibleTo` 访问主程序的内部实现；用例与断言是仓库自带的，不引入任何 NuGet 包。
+它和主程序一样只支持 Windows x64，构建/运行需要 .NET 11 SDK（含 Desktop Runtime）。
+`build.ps1` 只把主程序 publish 到 `publish\`，测试产物留在 `tests\...\bin\`，不会进入发布包。
+
+`release.ps1` 会清空 staging、重新 publish、构建并运行测试工程、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。
 
 ## 开发规范
 
@@ -160,6 +172,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 - 列排序不是实时排序：内存/CPU 每秒变化后，需要重新点列头或切换模式才会重排；列头箭头只表示当前排序条件。
 - 命令行是懒加载的，不支持排序；点击“命令行”列头会提示，列头本身也做了弱化处理。
 - 网络端口只在视图激活时按 2Hz 轮询；只覆盖 TCP/UDP（无 RAW/ICMP），UDP 远程地址和状态显示“—”；端口表只有 PID，PID 复用期间进程名可能短暂错位。
+- 测试/诊断代码不随发布包分发，需在 Windows 上构建 `tests\TaskMgrLite.Tests` 后运行；主程序收到旧参数会以退出码 2 提示迁移。
 
 ## 许可证
 

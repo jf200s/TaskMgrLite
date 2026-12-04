@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
 $exe  = Join-Path $root 'publish\TaskMgrLite.exe'
+$testsExe = Join-Path $root 'tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Tests.exe'
 
 Write-Host "`n== file size ==" -ForegroundColor Cyan
 & (Join-Path $PSScriptRoot 'check-file-size.ps1')
@@ -23,27 +24,28 @@ if (-not $NoBuild) {
 }
 
 if (-not (Test-Path $exe)) { throw "not found: $exe" }
+if (-not (Test-Path $testsExe)) { throw "not found: $testsExe" }
 
 Write-Host "`n== selftest ==" -ForegroundColor Cyan
-$p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
+$p = Start-Process -FilePath $testsExe -ArgumentList '--selftest' -Wait -PassThru
 $code = $p.ExitCode
 Write-Host "selftest exit=$code"
 if ($code -ne 0) { exit $code }
 
 Write-Host "`n== diag-perf ==" -ForegroundColor Cyan
-$p = Start-Process -FilePath $exe -ArgumentList '--diag-perf' -Wait -PassThru
+$p = Start-Process -FilePath $testsExe -ArgumentList '--diag-perf' -Wait -PassThru
 $code = $p.ExitCode
 Write-Host "perf diag exit=$code"
 if ($code -ne 0) { exit $code }
 
 Write-Host "`n== diag-round3 ==" -ForegroundColor Cyan
-$p = Start-Process -FilePath $exe -ArgumentList '--diag-round3' -Wait -PassThru
+$p = Start-Process -FilePath $testsExe -ArgumentList '--diag-round3' -Wait -PassThru
 $code = $p.ExitCode
 Write-Host "diag exit=$code"
 if ($code -ne 0) { exit $code }
 
 Write-Host "`n== diag-round4 ==" -ForegroundColor Cyan
-$p = Start-Process -FilePath $exe -ArgumentList '--diag-round4' -Wait -PassThru
+$p = Start-Process -FilePath $testsExe -ArgumentList '--diag-round4' -Wait -PassThru
 $code = $p.ExitCode
 Write-Host "diag exit=$code"
 if ($code -ne 0) { exit $code }

@@ -38,60 +38,20 @@ public partial class App : Application
         bool stats = HasFlag(e.Args, "--stats");
         bool real = ResolveUseRealData(e.Args);
         bool probeExit = HasFlag(e.Args, "--probe-exit");
-        bool selftest = HasFlag(e.Args, "--selftest");
-        bool diagRound3 = HasFlag(e.Args, "--diag-round3");
-        bool diagRound4 = HasFlag(e.Args, "--diag-round4");
-        bool diagPerf = HasFlag(e.Args, "--diag-perf");
 
-        // 只在诊断/统计模式接管控制台，--probe-exit 静默跑，避免污染测量输出
-        Log.Initialize(attachConsole: stats || selftest || diagRound3 || diagRound4 || diagPerf);
-
-        if (diagRound3)
+        // 测试/诊断代码已拆分到 tests\TaskMgrLite.Tests，发布包不再包含。
+        // 这里显式报错退出，避免旧脚本以为仍在当前 exe 里跑测试。
+        if (HasTestModeFlag(e.Args))
         {
-            Log.WriteLine("[boot] diag-round3（不创建窗口）");
-            int failed = Round3Diagnostics.Run();
-            Environment.ExitCode = failed;
-            Shutdown(failed);
+            Log.Initialize(attachConsole: true);
+            Log.WriteLine("[boot] 测试/诊断模式已移至 TaskMgrLite.Tests.exe，请运行独立测试工程");
+            Log.Flush();
+            Shutdown(2);
             return;
         }
 
-        if (diagRound4)
-        {
-            Log.WriteLine("[boot] diag-round4（不创建窗口）");
-            int failed = Round4Diagnostics.Run();
-            Environment.ExitCode = failed;
-            Shutdown(failed);
-            return;
-        }
-
-        if (diagPerf)
-        {
-            Log.WriteLine("[boot] diag-perf（不创建窗口）");
-            int failed = PerfDiagnostics.Run();
-            Environment.ExitCode = failed;
-            Shutdown(failed);
-            return;
-        }
-
-        if (selftest)
-        {
-            Log.WriteLine("[boot] selftest（不创建窗口）");
-
-            int failed;
-            try
-            {
-                failed = SelfTest.Run();
-            }
-            catch (Exception ex)
-            {
-                Log.WriteLine("[test] SUITE FAILED " + ex);
-                failed = 99;
-            }
-
-            Environment.ExitCode = failed;
-            Shutdown(failed);
-            return;
-        }
+        // 只在 --stats 时接管控制台，--probe-exit 静默跑，避免污染启动测量输出
+        Log.Initialize(attachConsole: stats);
 
         Log.WriteLine($"[boot] args=[{string.Join(' ', e.Args)}]");
         Log.WriteLine($"[boot] os={Environment.OSVersion.VersionString} arch={RuntimeInformation.ProcessArchitecture} cores={Environment.ProcessorCount}");
@@ -139,6 +99,13 @@ public partial class App : Application
 
     private static bool HasFlag(string[] args, string flag) =>
         args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>原测试/诊断入口现在只用于提示迁移，真正的实现在独立测试工程。</summary>
+    private static bool HasTestModeFlag(string[] args) =>
+        HasFlag(args, "--selftest") ||
+        HasFlag(args, "--diag-perf") ||
+        HasFlag(args, "--diag-round3") ||
+        HasFlag(args, "--diag-round4");
 
     /// <summary>取 --key=value 形式的参数值；没有或为空时返回 null。</summary>
     private static string? GetOptionValue(string[] args, string prefix)
