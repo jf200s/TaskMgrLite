@@ -87,6 +87,8 @@ $tests = '.\tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Test
 
 主程序不再包含这些入口：`TaskMgrLite.exe --selftest` 等旧参数会提示迁移并以退出码 2 结束。
 
+CI 的必过任务只执行文件规模检查、主程序和测试工程构建以及 `--selftest`；三个诊断参数依赖真实性能与系统信息，在 Actions 里通过 `workflow_dispatch` 手动触发。
+
 ## 使用说明
 
 - **搜索**：顶部搜索框按进程名或 PID 过滤，150ms 防抖；搜索时自动切平铺。
