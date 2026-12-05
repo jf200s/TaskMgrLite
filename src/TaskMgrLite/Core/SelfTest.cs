@@ -52,6 +52,13 @@ public static partial class SelfTest
         Check("ui state accepts legacy json", UiStateAcceptsLegacyJson);
         Check("ui state drops unknown sort key", UiStateDropsUnknownSortKey);
         Check("elevation args preserve flags and path", ElevationArguments);
+        Check("process identity reads own create time", ProcessIdentityReadsOwnCreateTime);
+        Check("port owner identity resolves matching create time", PortOwnerIdentityResolvesMatchingCreateTime);
+        Check("port owner identity rejects unknown pid", PortOwnerIdentityRejectsUnknownPid);
+        Check("port owner identity rejects failed query", PortOwnerIdentityRejectsFailedQuery);
+        Check("port owner identity rejects reused pid", PortOwnerIdentityRejectsReusedPid);
+        Check("port owner identity excludes system pids", PortOwnerIdentityExcludesSystemPids);
+        Check("port owner identity queries each distinct pid once", PortOwnerIdentityQueriesEachDistinctPidOnce);
         Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
         Check("sort next flips same key", SortNextFlipsSameKey);
         Check("sort next resets on new key", SortNextResetsOnNewKey);
