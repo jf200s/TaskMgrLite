@@ -494,22 +494,35 @@ public partial class MainWindow : Window
     {
         if (DataContext is not MainViewModel vm) return;
 
-        int count = ProcessList.Items.Count;
-        for (int i = 0; i < count; i++)
+        // 只走虚拟化面板已经实际生成的容器（通常 20–40 个），不对 Items.Count
+        // 的每个索引调用 ContainerFromIndex——那会是 O(N) 并可能触发容器 realize。
+        foreach (ListViewItem item in EnumerateRealizedContainers(ProcessList))
         {
-            if (ProcessList.ItemContainerGenerator.ContainerFromIndex(i) is not ListViewItem item)
-                continue;
-
-            if (!item.IsVisible)
-                continue;
-
-            if (item.DataContext is ProcessRowViewModel row)
+            if (item.IsVisible && item.DataContext is ProcessRowViewModel row)
                 vm.RequestCommandLine(row);
         }
 
         // 选中行即使刚滚出视口，也按需求加载
         if (ProcessList.SelectedItem is ProcessRowViewModel selected)
             vm.RequestCommandLine(selected);
+    }
+
+    /// <summary>
+    /// 遍历可视化树里已经实现的 ListViewItem 容器，不触碰未 realize 的索引。
+    /// 与 <see cref="LogUiDiagnostics"/> 统计 realizedRows 用的是同一种做法。
+    /// </summary>
+    private static IEnumerable<ListViewItem> EnumerateRealizedContainers(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is ListViewItem item)
+                yield return item;
+            else
+                foreach (ListViewItem nested in EnumerateRealizedContainers(child))
+                    yield return nested;
+        }
     }
 
     /// <summary>
