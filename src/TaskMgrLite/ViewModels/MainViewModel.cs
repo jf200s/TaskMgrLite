@@ -55,9 +55,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // 顶层视图：进程 / 网络端口。切换只影响可见性和端口轮询，不动进程集合。
     private MainSection _section = MainSection.Processes;
     private NetworkViewModel? _network;
-    private IReadOnlyDictionary<uint, string>? _processNames;
-    private long _processNamesSequence = -1;
-    private long _lastProcessSequence;
+
+    private static readonly IReadOnlyDictionary<uint, ProcessIdentitySample> EmptyIdentitySnapshot =
+        new Dictionary<uint, ProcessIdentitySample>();
+
+    private IReadOnlyDictionary<uint, ProcessIdentitySample>? _identitySnapshot;
 
     // 列排序状态。属于视图层但不属于某个模式：平铺交给视图排序，
     // 树形只排同级、父子仍然相邻。挂在 VM 上，模式切换和提权恢复共用同一份事实。
@@ -139,7 +141,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string? SortKey => _sort.Key;
     public ListSortDirection SortDirection => _sort.Direction;
 
-    public NetworkViewModel NetworkVM => _network ??= new NetworkViewModel(_dispatcher, GetProcessNameMap);
+    public NetworkViewModel NetworkVM => _network ??= new NetworkViewModel(
+        _dispatcher, GetIdentitySnapshot, ProcessIdentity.TryGetLiveCreateTime);
     public RelayCommand ShowProcessesCommand { get; }
     public RelayCommand ShowNetworkCommand { get; }
 
@@ -309,12 +312,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         ProcessSample[] buffer = snapshot.Buffer;
         _table.BeginSnapshot(buffer, count);
-        _lastProcessSequence = snapshot.Sequence;
 
-        // 端口视图可见时，从这一帧不可变快照直接构建 PID → 名称映射。
-        // 只在 1Hz 快照应用时做一次；2Hz 端口帧复用同一份字典。
+        // 端口视图可见时，从这一帧不可变快照发布一份身份快照（创建时间 + 名字）。
+        // 只在 1Hz 快照应用时做一次；2Hz 端口帧的后台线程通过 Volatile.Read 读取，
+        // 不直接碰 _table —— _table 的设计假设全程只被 UI 线程访问。
         if (IsNetworkView)
-            RebuildProcessNameMap(snapshot);
+            PublishIdentitySnapshot(snapshot);
 
         // 1) 已退出（含 PID 复用的旧 key）
         _table.RemoveDead(_deadRows);
@@ -464,31 +467,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// 端口视图的 PID → 名称映射。只做内存复制，不调用 OpenProcess 或任何 P/Invoke。
-    /// 2Hz 端口帧调用这里时，优先复用 1Hz 进程快照刚构建的映射；只有映射缺失
-    /// 或进程快照序号变了才从当前行重建一次。
+    /// 端口视图的身份快照：PID → (创建时间, 显示名)。供端口轮询的后台线程核验
+    /// owner PID 没有被复用，不直接碰 _table —— _table 只在 UI 线程访问。
+    /// Volatile.Read 配 PublishIdentitySnapshot 的 Volatile.Write，保证读到的
+    /// 是完整发布的快照，不是半初始化的对象。
     /// </summary>
-    private IReadOnlyDictionary<uint, string> GetProcessNameMap()
-    {
-        if (_processNames is not null && _processNamesSequence == _lastProcessSequence)
-            return _processNames;
+    private IReadOnlyDictionary<uint, ProcessIdentitySample> GetIdentitySnapshot() =>
+        Volatile.Read(ref _identitySnapshot) ?? EmptyIdentitySnapshot;
 
-        _processNames = _table.BuildPidToNameMap();
-        _processNamesSequence = _lastProcessSequence;
-        return _processNames;
-    }
-
-    /// <summary>从当前不可变进程快照直接构建 PID → 名称映射，只在端口视图可见时调用。</summary>
-    private void RebuildProcessNameMap(ProcessSnapshot snapshot)
+    /// <summary>从当前快照发布一份身份快照（1Hz，端口视图可见时），供上面的 Volatile.Read 读取。</summary>
+    private void PublishIdentitySnapshot(ProcessSnapshot snapshot)
     {
-        var map = new Dictionary<uint, string>(snapshot.Count);
+        var map = new Dictionary<uint, ProcessIdentitySample>(snapshot.Count);
         ProcessSample[] buffer = snapshot.Buffer;
 
         for (int i = 0; i < snapshot.Count; i++)
-            map[buffer[i].Pid] = buffer[i].Name;
+            map[buffer[i].Pid] = new ProcessIdentitySample(buffer[i].CreateTime, buffer[i].Name);
 
-        _processNames = map;
-        _processNamesSequence = snapshot.Sequence;
+        Volatile.Write(ref _identitySnapshot, map);
     }
 
     public void Dispose()

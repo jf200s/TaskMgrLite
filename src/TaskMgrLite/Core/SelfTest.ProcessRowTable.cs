@@ -94,9 +94,6 @@ public static partial class SelfTest
         True(table.TryGet(new ProcKey(7, 70), out ProcessRowViewModel loaded), "loaded row lookup");
         True(ReferenceEquals(row, loaded), "loaded row instance kept");
         Equal(3, (int)table.Nodes[0].ParentPid, "loaded parent pid");
-
-        Dictionary<uint, string> map = table.BuildPidToNameMap();
-        EqualText("fake.exe", map[7], "pid to name map");
     }
 
     private static ProcessSample SampleForTable(
