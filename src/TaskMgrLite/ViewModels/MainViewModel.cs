@@ -16,53 +16,37 @@ public enum MainSection
 
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
-    private const double BytesToMb = 1024.0 * 1024.0;
-
     // --fake 压测用的假数据源；真实模式下不启动。
     private readonly FakeProcessData _fake = new();
     private readonly DispatcherTimer _statsTimer;
     private readonly bool _statsEnabled;
     private readonly bool _probeExit;
-    private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly uint _selfPid = (uint)Environment.ProcessId;
     private readonly Dispatcher _dispatcher;
 
     private ProcessCollector? _collector;
-    private ProcessEnumerator? _statsEnumerator;
-    private ProcessSample? _selfSample;
 
     // ---- 数据层：所有活着的进程 ----
-    private readonly Dictionary<ProcKey, ProcessRowViewModel> _rowsByKey = new(1024);
-    private readonly HashSet<ProcKey> _aliveKeys = new(1024);
-    private readonly List<ProcKey> _deadKeys = new(64);
-    private NodeRef[] _nodes = new NodeRef[1024];
-    private int _nodeCount;
-    // 与 _nodes 按下标对齐的排序取值：树形重建时同级排序直接读它，不再查字典。
-    private NodeOrderValues[] _orderValues = new NodeOrderValues[1024];
+    private readonly ProcessRowTable _table = new();
 
     // ---- 视图层：可见序列 + 折叠状态 ----
     private readonly TreeFlattener _flattener = new();
-    private readonly List<FlatNode> _desired = new(1024);
-    private readonly List<ProcKey> _desiredKeys = new(1024);
-    private readonly HashSet<ProcKey> _collapsed = new(256);
-
-    // 当前快照里“至少有一个合法子节点”的进程 key。
-    // 由 TreeFlattener 在展平时顺手填好，用来释放“最后一个子进程已退出”的折叠状态。
-    private readonly HashSet<ProcKey> _parentsWithChildren = new(256);
-
+    private readonly TreeVisibility _visibility = new();
     private readonly HashSet<ProcKey> _syncScratch = new(1024);
     private readonly List<ProcessRowViewModel> _pendingAdds = new(1024);
+    private readonly List<ProcessRowViewModel> _deadRows = new(64);
 
-    // ---- Round 3：命令行懒加载 + 进程结束 ----
-    private readonly CommandLineService _commandLines;
-    private readonly ProcessDetailsService _details;
+    // ---- 详情懒加载 + 统计 ----
+    private readonly RowDetailsLoader _details;
+    private readonly ProcessStatsReporter _stats;
+
+    // ---- Round 3：结束进程 ----
     private readonly List<ProcKey> _killPlan = new(1024);
     private ProcessRowViewModel? _selectedRow;
     private bool _disposed;
 
     // 缓存委托：热路径上不产生闭包分配
     private readonly Predicate<ProcKey> _isDead;
-    private readonly Predicate<ProcKey> _hasNoChildren;
     private readonly Func<ProcessRowViewModel, ProcKey> _keyOf;
     private readonly Func<ProcKey, ProcessRowViewModel> _resolveRow;
 
@@ -81,7 +65,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private int _uiPending;
     private bool _firstApplied;
-    private long _lastAllocatedBytes = -1;
 
     private readonly DispatcherTimer _searchDebounce;
     private string _searchText = string.Empty;
@@ -94,7 +77,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         UseRealData = useRealData;
         _statsEnabled = stats;
         _probeExit = probeExit;
-        _modeText = useRealData ? "真实数据 · 1Hz 采集线程" : "假数据 · 400 行（--fake）";
+        _modeText = useRealData ? "真实数据 · 1Hz 采集线程" : $"假数据 · {FakeProcessData.Total} 行（--fake）";
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         // 提权重启恢复：直接初始化字段，不走 SearchText setter 的 150ms 防抖。
@@ -107,27 +90,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _sort = new SortState(normalized.SortKey, normalized.SortDirection);
 
             foreach (ProcKey key in normalized.Collapsed)
-                _collapsed.Add(key);
+                _visibility.Collapsed.Add(key);
         }
 
         // 只分配一次，之后每帧复用
-        _isDead = k => !_aliveKeys.Contains(k);
-        _hasNoChildren = k => !_parentsWithChildren.Contains(k);
+        _isDead = k => !_table.IsAlive(k);
         _keyOf = static r => r.KeyStruct;
-        _resolveRow = k => _rowsByKey[k];
+        _resolveRow = k => _table.Rows[k];
 
         View = CollectionViewSource.GetDefaultView(Rows);
         View.Filter = FilterRow;
 
-        _commandLines = new CommandLineService(
-            _dispatcher,
-            isAlive: k => _rowsByKey.ContainsKey(k),
-            onResolved: OnCommandLineResolved);
-
-        _details = new ProcessDetailsService(
-            _dispatcher,
-            isAlive: k => _rowsByKey.ContainsKey(k),
-            onResolved: OnDetailsResolved);
+        _details = new RowDetailsLoader(_dispatcher, _table, UseRealData);
+        _stats = new ProcessStatsReporter(_selfPid);
 
         ShowProcessesCommand = new RelayCommand(ShowProcesses);
         ShowNetworkCommand = new RelayCommand(ShowNetwork);
@@ -180,26 +155,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             OnPropertyChanged(nameof(HasSelection));
 
-            if (value is null) return;
-
-            ProcKey key = value.KeyStruct;
-            if (!_rowsByKey.ContainsKey(key)) return;
-
-            // 假数据行的 PID 是虚构的，绝不能拿它去 OpenProcess/读命令行。
-            if (!ShouldLoadNative(UseRealData)) return;
-
-            // 选中是唯一的详情触发点：命令行走已有服务，路径/用户走详情服务。
-            _commandLines.Request(key);
-            _details.Request(key);
-
-            if (string.IsNullOrEmpty(value.CommandLine))
-                value.CommandLine = "读取中…";
-
-            if (string.IsNullOrEmpty(value.ImagePath))
-                value.ImagePath = "读取中…";
-
-            if (string.IsNullOrEmpty(value.UserName))
-                value.UserName = "读取中…";
+            if (value is not null)
+                _details.Request(value);
         }
     }
 
@@ -254,10 +211,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// TotalCount 是过滤前的进程总数：树形搜索时 Rows 只含匹配行，总数不能从 Rows.Count 拿。
     /// </summary>
     public int VisibleCount => View is ListCollectionView view ? view.Count : Rows.Count;
-    public int TotalCount => _rowsByKey.Count;
+    public int TotalCount => _table.Count;
 
     public string CountText => IsTreeMode
-        ? $"{VisibleCount} / {_rowsByKey.Count} 个进程"
+        ? $"{VisibleCount} / {_table.Count} 个进程"
         : $"{VisibleCount} 个进程";
 
     /// <summary>搜索有生效但一条也不匹配：列表需要明确说“没有匹配”，而不是留一片空白。</summary>
@@ -351,17 +308,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         ProcessSample[] buffer = snapshot.Buffer;
-        EnsureNodeCapacity(count);
-
-        _aliveKeys.Clear();
-        for (int i = 0; i < count; i++)
-        {
-            ProcessSample s = buffer[i];
-            ProcKey key = new(s.Pid, s.CreateTime);
-            _aliveKeys.Add(key);
-            _nodes[i] = new NodeRef(key, s.ParentPid);
-        }
-        _nodeCount = count;
+        _table.BeginSnapshot(buffer, count);
         _lastProcessSequence = snapshot.Sequence;
 
         // 端口视图可见时，从这一帧不可变快照直接构建 PID → 名称映射。
@@ -370,47 +317,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             RebuildProcessNameMap(snapshot);
 
         // 1) 已退出（含 PID 复用的旧 key）
-        _deadKeys.Clear();
-        foreach (KeyValuePair<ProcKey, ProcessRowViewModel> kv in _rowsByKey)
+        _table.RemoveDead(_deadRows);
+        for (int i = 0; i < _deadRows.Count; i++)
         {
-            if (!_aliveKeys.Contains(kv.Key))
-                _deadKeys.Add(kv.Key);
-        }
-
-        for (int i = 0; i < _deadKeys.Count; i++)
-        {
-            ProcKey key = _deadKeys[i];
-            ProcessRowViewModel row = _rowsByKey[key];
-            _rowsByKey.Remove(key);
-            _commandLines.Forget(key);
-            _details.Forget(key);
+            ProcessRowViewModel row = _deadRows[i];
+            _details.Forget(row.KeyStruct);
             Rows.Remove(row);   // 树模式下不可见时是空操作
         }
 
-        if (_selectedRow is not null && !_aliveKeys.Contains(_selectedRow.KeyStruct))
+        if (_selectedRow is not null && !_table.IsAlive(_selectedRow.KeyStruct))
             SelectedRow = null;
 
         // 2) 就地更新 / 新增
-        for (int i = 0; i < count; i++)
-        {
-            ProcessSample s = buffer[i];
-            ProcKey key = new(s.Pid, s.CreateTime);
-
-            if (!_rowsByKey.TryGetValue(key, out ProcessRowViewModel? row))
-                _rowsByKey[key] = row = CreateRow(in s);
-
-            row.CpuPercent = s.CpuPercent;
-            row.MemoryMb = s.WorkingSetPrivate / BytesToMb;
-            row.HandleCount = s.HandleCount;
-            _orderValues[i] = new(s.Name, row.CpuPercent, row.MemoryMb, row.HandleCount);   // 同级排序取值，与行属性同源
-
-            if (s.Pid == _selfPid)
-                _selfSample = s;
-        }
+        if (_table.UpdateRows(buffer, count, _selfPid) is ProcessSample self)
+            _stats.SetSelfSample(self);
 
         // 3) 先剪掉已退出 / 被 PID 复用顶掉的 key。
         //    “最后一个子进程退出”的叶子剪枝要等展平后拿到本轮 parentsWithChildren 再做。
-        CollapseState.Prune(_collapsed, _isDead);
+        CollapseState.Prune(_visibility.Collapsed, _isDead);
 
         // 4) 重建可见序列（树或平铺）
         RebuildFromCurrentNodes();
@@ -432,7 +356,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     Process[] procs = Process.GetProcesses();
                     int managed = procs.Length;
                     foreach (Process p in procs) p.Dispose();
-                    Log.WriteLine($"[real] first-snapshot rows={_rowsByKey.Count} managed={managed}");
+                    Log.WriteLine($"[real] first-snapshot rows={_table.Count} managed={managed}");
                 }
                 catch { /* 交叉验证失败不影响主流程 */ }
             }
@@ -442,58 +366,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // ---------------- Round 3：命令行 / 结束进程 ----------------
 
     /// <summary>UI 层只在行进入可视区或选中时调用。缓存命中会同步回填。</summary>
-    public void RequestCommandLine(ProcessRowViewModel row)
-    {
-        if (!UseRealData) return;
-        _commandLines.Request(row.KeyStruct);
-    }
+    public void RequestCommandLine(ProcessRowViewModel row) => _details.RequestCommandLine(row);
 
-    private void OnCommandLineResolved(ProcKey key, CommandLineResult result)
-    {
-        if (!_rowsByKey.TryGetValue(key, out ProcessRowViewModel? row))
-            return;
-
-        row.CommandLine = result.IsOk && string.IsNullOrEmpty(result.Text)
-            ? "（空）"
-            : result.DisplayText;
-    }
-
-    private void OnDetailsResolved(ProcKey key, ProcessDetailsResult result)
-    {
-        if (_rowsByKey.TryGetValue(key, out ProcessRowViewModel? row))
-        {
-            row.ImagePath = result.PathDisplay;
-            row.UserName = result.UserDisplay;
-        }
-    }
-
-    /// <summary>
-    /// “打开文件所在位置 / 复制路径”用。优先缓存；没有就后台读一次并回填。
-    /// 详情面板的常规加载走 ProcessDetailsService，不会在 1Hz 路径上调用这里。
-    /// </summary>
-    public async Task<ProcessDetailsResult> GetDetailsAsync(ProcessRowViewModel row)
-    {
-        ProcKey key = row.KeyStruct;
-
-        if (!UseRealData)
-        {
-            return new ProcessDetailsResult(
-                string.IsNullOrEmpty(row.ImagePath) ? null : row.ImagePath,
-                ProcessInfoStatus.Ok,
-                string.IsNullOrEmpty(row.UserName) ? null : row.UserName,
-                ProcessInfoStatus.Ok);
-        }
-
-        if (!_rowsByKey.ContainsKey(key))
-            return new ProcessDetailsResult(null, ProcessInfoStatus.Exited, null, ProcessInfoStatus.Exited);
-
-        if (_details.TryGetCached(key, out ProcessDetailsResult cached))
-            return cached;
-
-        ProcessDetailsResult result = await Task.Run(() => ProcessDetailsReader.Read(key));
-        _details.Remember(key, result);
-        return result;
-    }
+    public Task<ProcessDetailsResult> GetDetailsAsync(ProcessRowViewModel row) => _details.GetDetailsAsync(row);
 
     /// <summary>空白处右键“刷新”：唤醒采集线程立即采一次，不改变 1Hz 节拍。</summary>
     public void RequestRefresh()
@@ -521,7 +396,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (!UseRealData)
             return new KillReport(new[] { new KillOutcome(root, KillStatus.NotSupported, 0) });
 
-        if (!_rowsByKey.TryGetValue(root, out ProcessRowViewModel? current) ||
+        if (!_table.TryGet(root, out ProcessRowViewModel current) ||
             !ReferenceEquals(current, row))
         {
             return new KillReport(new[] { new KillOutcome(root, KillStatus.AlreadyExited, 0) });
@@ -531,7 +406,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         if (tree)
         {
-            if (!_flattener.TryCollectSubtreePostOrder(_nodes, _nodeCount, root, _killPlan))
+            if (!_flattener.TryCollectSubtreePostOrder(_table.Nodes, _table.NodeCount, root, _killPlan))
                 return new KillReport(new[] { new KillOutcome(root, KillStatus.AlreadyExited, 0) });
         }
         else
@@ -549,8 +424,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>提权重启前抓取最小 UI 状态；包含搜索词、模式、折叠集合和列排序。</summary>
     public UiState CaptureUiState()
     {
-        var collapsed = new ProcKey[_collapsed.Count];
-        _collapsed.CopyTo(collapsed);
+        var collapsed = new ProcKey[_visibility.Collapsed.Count];
+        _visibility.Collapsed.CopyTo(collapsed);
         return new UiState(
             _searchText,
             _viewMode,
@@ -598,13 +473,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (_processNames is not null && _processNamesSequence == _lastProcessSequence)
             return _processNames;
 
-        var map = new Dictionary<uint, string>(_rowsByKey.Count);
-        foreach (KeyValuePair<ProcKey, ProcessRowViewModel> kv in _rowsByKey)
-            map[kv.Key.Pid] = kv.Value.Name;
-
-        _processNames = map;
+        _processNames = _table.BuildPidToNameMap();
         _processNamesSequence = _lastProcessSequence;
-        return map;
+        return _processNames;
     }
 
     /// <summary>从当前不可变进程快照直接构建 PID → 名称映射，只在端口视图可见时调用。</summary>
@@ -629,10 +500,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _fake.StopMutating();
         _statsTimer.Stop();
         _searchDebounce.Stop();
-        _commandLines.Dispose();
         _details.Dispose();
+        _stats.Dispose();
         _collector?.Dispose();
-        _statsEnumerator?.Dispose();
     }
 
     // ---------------- 树 / 平铺 ----------------
@@ -641,45 +511,34 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// 从当前节点集重建可见序列。只依赖节点表、折叠状态、视图模式、排序和搜索词，
     /// 不依赖快照，所以折叠、切模式、排序、搜索都能立刻生效。
     ///
-    /// 树模式下展平会顺便填 _parentsWithChildren，展平后立即释放“没有子节点”的折叠 key
-    /// （叶子没有子行可藏，释放只保证之后有新子进程出生时按默认展开处理）。
+    /// 展平会顺便更新“当前有子节点”的集合；叶子剪枝在 <see cref="TreeVisibility.Rebuild"/> 里完成。
     /// forceReset 用于整表换序（切模式、换排序列、改搜索词）：一次 Reset 比几百次 Move 便宜得多；平时增量同步。
     /// </summary>
     private void RebuildFromCurrentNodes(bool forceReset = false)
     {
-        _desired.Clear();
+        _visibility.Rebuild(
+            _flattener,
+            _table.Nodes,
+            _table.NodeCount,
+            _viewMode,
+            _sort,
+            _table.OrderValues,
+            _appliedSearchText);
 
-        if (_viewMode == ProcessViewMode.Tree)
-        {
-            // 同级按当前列排序（没选列时按名称、PID）；搜索生效时只由匹配的行建树。
-            _flattener.Flatten(_nodes, _nodeCount, _collapsed, _desired, _parentsWithChildren,
-                new TreeOrderOptions(_sort, _orderValues, _appliedSearchText));
-            // 搜索生效时不做叶子剪枝：子进程只是被过滤掉，并没有退出，折叠状态要留到搜索清空后。
-            if (string.IsNullOrWhiteSpace(_appliedSearchText))
-                CollapseState.Prune(_collapsed, _hasNoChildren);
-        }
-        else
-        {
-            for (int i = 0; i < _nodeCount; i++)
-                _desired.Add(new FlatNode(_nodes[i].Key, 0, false));
-        }
-
-        _desiredKeys.Clear();
-        for (int i = 0; i < _desired.Count; i++)
-            _desiredKeys.Add(_desired[i].Key);
+        List<FlatNode> desired = _visibility.Desired;
 
         // 批量 ReplaceAll 会触发 Reset，ListView 可能清掉选中项。
         // 如果原来的选中行仍在新可见序列里，重建结束后把它补回来。
         ProcessRowViewModel? keepSelected = _selectedRow;
         bool restoreSelection = keepSelected is not null &&
-                                _desiredKeys.Contains(keepSelected.KeyStruct);
+                                _visibility.DesiredKeys.Contains(keepSelected.KeyStruct);
 
-        if (Rows.Count == 0 && _desired.Count > 0)
+        if (Rows.Count == 0 && desired.Count > 0)
         {
             // 首屏一次 Reset，避免 500 次逐条通知
             _pendingAdds.Clear();
-            for (int i = 0; i < _desired.Count; i++)
-                _pendingAdds.Add(_rowsByKey[_desired[i].Key]);
+            for (int i = 0; i < desired.Count; i++)
+                _pendingAdds.Add(_table.Rows[desired[i].Key]);
             Rows.AddRangeReset(_pendingAdds);
 
             // 恢复模式下首屏直接按保存的排序显示。这里只管平铺视图；树形的顺序在展平时已按同级排好。
@@ -689,7 +548,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             VisibleListSync.Apply(
                 Rows,
-                _desiredKeys,
+                _visibility.DesiredKeys,
                 _keyOf,
                 _resolveRow,
                 _syncScratch,
@@ -699,13 +558,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 forceReplaceAll: forceReset);
         }
 
-        for (int i = 0; i < _desired.Count; i++)
+        for (int i = 0; i < desired.Count; i++)
         {
             ProcessRowViewModel row = Rows[i];
-            FlatNode node = _desired[i];
+            FlatNode node = desired[i];
             row.Depth = node.Depth;
             row.HasChildren = node.HasChildren;
-            row.IsExpanded = !_collapsed.Contains(node.Key);
+            row.IsExpanded = !_visibility.Collapsed.Contains(node.Key);
         }
 
         if (restoreSelection && !ReferenceEquals(_selectedRow, keepSelected))
@@ -717,10 +576,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (_viewMode != ProcessViewMode.Tree) return;
 
         ProcKey key = row.KeyStruct;
-        if (!_rowsByKey.ContainsKey(key)) return;
+        if (!_table.Contains(key)) return;
 
         // 当前已折叠 → 目标展开；当前已展开 → 目标折叠。
-        SetExpanded(row, expand: _collapsed.Contains(key));
+        SetExpanded(row, expand: !_visibility.Collapsed.Contains(key));
     }
 
     /// <summary>
@@ -735,13 +594,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         // 点击可能落在上一帧的行上：快照刚把进程删掉、或刚删掉最后一个子进程，
         // WPF 还没来得及移除容器。这里必须用当前快照的权威集合再校验一次。
-        if (!_rowsByKey.ContainsKey(key) || !_parentsWithChildren.Contains(key))
+        if (!_table.Contains(key) || !_visibility.HasChildren(key))
             return false;
 
         bool migrate = !expand &&
-                       TreeSelection.ShouldMoveSelection(_desired, key, _selectedRow?.KeyStruct);
+                       TreeSelection.ShouldMoveSelection(_visibility.Desired, key, _selectedRow?.KeyStruct);
 
-        if (!CollapseState.Set(_collapsed, key, expand, _parentsWithChildren))
+        if (!CollapseState.Set(_visibility.Collapsed, key, expand, _visibility.ParentsWithChildren))
             return false;
 
         RebuildFromCurrentNodes();
@@ -812,8 +671,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>状态栏跟随当前模式。切模式、改排序、改搜索词之后调用；每秒快照也会刷新一次。</summary>
     private void RefreshStatusText() =>
         StatusText = IsTreeMode
-            ? $"树形 · 可见 {Rows.Count} / 共 {_rowsByKey.Count} · 折叠 {_collapsed.Count}" + DescribeStoredSort()
-            : $"平铺 · {FlatCountText} 条" + DescribeStoredSort();
+            ? ProcessStatusText.Tree(Rows.Count, _table.Count, _visibility.Collapsed.Count, _sort)
+            : ProcessStatusText.Flat(
+                VisibleCount,
+                _table.Count,
+                !string.IsNullOrWhiteSpace(_appliedSearchText),
+                _sort);
 
     /// <summary>列头点击：同一列在升序/降序之间翻转，换一列则从默认方向开始。两种模式下都就地生效。</summary>
     public void ToggleSort(string propertyName) => ApplySort(_sort.Next(propertyName));
@@ -833,60 +696,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>平铺计数：搜索生效时写成“可见 / 总数”，否则只写总数。</summary>
-    private string FlatCountText => string.IsNullOrWhiteSpace(_appliedSearchText)
-        ? $"{_rowsByKey.Count}"
-        : $"{VisibleCount} / {_rowsByKey.Count}";
-
-    /// <summary>状态栏里显示当前生效的排序。两种模式下排序都生效：平铺由视图排，树形只排同级。</summary>
-    private string DescribeStoredSort() =>
-        !_sort.HasSort
-            ? string.Empty
-            : $" · 按 {SortState.ColumnName(_sort.Key!)} {(_sort.Direction == ListSortDirection.Ascending ? "升序" : "降序")}";
-
-    private void EnsureNodeCapacity(int count)
-    {
-        if (_nodes.Length < count)
-            Array.Resize(ref _nodes, Math.Max(count, _nodes.Length * 2));
-        if (_orderValues.Length < count)
-            Array.Resize(ref _orderValues, Math.Max(count, _orderValues.Length * 2));
-    }
-
-    private static ProcessRowViewModel CreateRow(in ProcessSample s) => new(
-        pid: s.Pid,
-        parentPid: s.ParentPid,
-        name: s.Name,
-        depth: 0,
-        createTime: s.CreateTime,
-        startTime: ProcessTime.FromFileTime(s.CreateTime))
-    {
-        CpuPercent = s.CpuPercent,
-        MemoryMb = s.WorkingSetPrivate / BytesToMb,
-        HandleCount = s.HandleCount,
-        CommandLine = string.Empty   // 进入可视区/被选中时由 CommandLineService 懒加载
-    };
-
     // ---------------- 假数据（UI 压测用） ----------------
 
-    /// <summary>造数在 FakeProcessData 里；把行装进集合和节点表这一步与真实快照共用同一套结构。</summary>
+    /// <summary>造数在 FakeProcessData 里；把行装进表这一步与真实快照共用同一套结构。</summary>
     private void LoadFakeRows()
     {
-        EnsureNodeCapacity(FakeProcessData.Total);
-
         SelectedRow = null;
-        _rowsByKey.Clear();
-        _collapsed.Clear();
+        _visibility.Collapsed.Clear();
 
-        int i = 0;
-        foreach ((ProcessRowViewModel row, NodeRef node, NodeOrderValues values) in _fake.Build())
-        {
-            _rowsByKey[row.KeyStruct] = row;
-            _nodes[i] = node;
-            _orderValues[i] = values;
-            i++;
-        }
+        _table.Load(_fake.Build());
 
-        _nodeCount = i;
         RebuildFromCurrentNodes();
         OnPropertyChanged(nameof(CountText));
 
@@ -895,49 +714,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // ---------------- 统计 ----------------
 
-    private void OnStatsTick(object? sender, EventArgs e)
-    {
-        if (!UseRealData)
-            RefreshSelfSampleFallback();
-
-        SelfMetrics m = SelfMetricsReader.Capture(_selfSample);
-        double seconds = _clock.Elapsed.TotalSeconds;
-
-        double allocRate = 0;
-        if (_lastAllocatedBytes >= 0)
-            allocRate = (m.TotalAllocatedBytes - _lastAllocatedBytes) / BytesToMb / 2.0;
-        _lastAllocatedBytes = m.TotalAllocatedBytes;
-
-        Log.WriteLine(
-            $"[stats] t={seconds:F0}s " +
-            $"专用工作集={m.PrivateWorkingSetMb:F1}MB " +
-            $"工作集={m.WorkingSetMb:F1}MB " +
-            $"私有提交={m.PrivateCommitMb:F1}MB " +
-            $"Gen0={m.Gen0} Gen1={m.Gen1} Gen2={m.Gen2} " +
-            $"句柄={m.HandleCount} " +
-            $"托管堆={m.ManagedHeapMb:F1}MB " +
-            $"分配={allocRate:F2}MB/s " +
-            $"可见={Rows.Count} 全量={_rowsByKey.Count} 折叠={_collapsed.Count}");
-    }
-
-    private void RefreshSelfSampleFallback()
-    {
-        _statsEnumerator ??= new ProcessEnumerator();
-        if (!_statsEnumerator.SampleRaw(out RawProcessEntry[] raw, out int count, out _))
-            return;
-
-        for (int i = 0; i < count; i++)
-        {
-            if (raw[i].Pid != _selfPid) continue;
-
-            RawProcessEntry e = raw[i];
-            _selfSample = new ProcessSample(
-                e.Pid, e.ParentPid, e.CreateTime, e.UserTime, e.KernelTime,
-                e.WorkingSetPrivate, e.WorkingSet, e.HandleCount, e.ThreadCount,
-                CpuPercent: -1, Name: string.Empty);
-            return;
-        }
-    }
+    private void OnStatsTick(object? sender, EventArgs e) =>
+        _stats.Tick(UseRealData, Rows.Count, _table.Count, _visibility.Collapsed.Count);
 
     // ---------------- 过滤 ----------------
 
