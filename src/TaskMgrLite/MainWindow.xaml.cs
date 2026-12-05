@@ -398,7 +398,13 @@ public partial class MainWindow : Window
 
         UiState? state = (DataContext as MainViewModel)?.CaptureUiState();
         if (!ElevationHelper.TryRestartElevated(state))
+        {
             ShowToast("提权启动被取消或失败。");
+            return;
+        }
+
+        // 提权进程已拉起：退出当前实例由 UI 侧负责，ElevationHelper 不再依赖 Application。
+        Application.Current.Shutdown();
     }
 
     private void OnListPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)

@@ -1,16 +1,22 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
-using System.Windows;
 
 namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 权限不足时的一键提权重启。保留当前命令行参数（--real 等），
 /// 并在提权前把最小 UI 状态写入临时文件，供新进程恢复。
+///
+/// 成功拉起提权进程后返回 true，由调用方负责退出当前实例：
+/// Core 层不直接碰 Application，保持纯逻辑层不依赖 UI。
 /// </summary>
 public static class ElevationHelper
 {
+    /// <summary>
+    /// 拉起提权实例。返回 true 表示新进程已启动，调用方应立即退出当前实例；
+    /// 返回 false 表示用户取消或启动失败，当前实例继续运行。
+    /// </summary>
     public static bool TryRestartElevated(UiState? state = null)
     {
         string? exe = Environment.ProcessPath;
@@ -24,9 +30,11 @@ public static class ElevationHelper
             {
                 statePath = UiStateStore.Save(snapshot);
             }
-            catch
+            catch (Exception ex)
             {
-                // 状态保存失败不影响提权本身
+                // 状态保存失败不影响提权本身；只记录原因，避免“提权后状态没恢复”无从查起
+                Log.WriteLine($"[elevate] ui-state save failed pid={Environment.ProcessId} " +
+                              $"type={ex.GetType().Name} msg={ex.Message}");
                 statePath = null;
             }
         }
@@ -45,17 +53,19 @@ public static class ElevationHelper
         try
         {
             Process.Start(start);
-            Application.Current.Shutdown();
             return true;
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            // 用户在 UAC 对话框点了“否”
+            // 用户在 UAC 对话框点了“否”：这是正常选择，不写日志
             UiStateStore.TryDelete(statePath);
             return false;
         }
-        catch
+        catch (Exception ex)
         {
+            // 只有真正的启动失败才记录；UAC 取消已经在上一个分支排除
+            Log.WriteLine($"[elevate] restart failed pid={Environment.ProcessId} " +
+                          $"type={ex.GetType().Name} msg={ex.Message}");
             UiStateStore.TryDelete(statePath);
             return false;
         }

@@ -5,6 +5,7 @@ using System.Runtime.Intrinsics.X86;
 using System.Windows;
 using System.Windows.Threading;
 using TaskMgrLite.Core;
+using TaskMgrLite.Diagnostics;
 using TaskMgrLite.ViewModels;
 
 namespace TaskMgrLite;

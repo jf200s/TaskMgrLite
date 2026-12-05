@@ -272,7 +272,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         else
         {
             LoadFakeRows();
-            StartupProbe.MarkDataReady();
+            TaskMgrLite.Diagnostics.StartupProbe.MarkDataReady();
             _fake.StartMutating(() => Rows);
         }
 
@@ -423,7 +423,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (!_firstApplied)
         {
             _firstApplied = true;
-            StartupProbe.MarkDataReady();
+            TaskMgrLite.Diagnostics.StartupProbe.MarkDataReady();
 
             if (_statsEnabled)
             {

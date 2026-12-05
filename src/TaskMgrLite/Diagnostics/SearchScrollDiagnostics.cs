@@ -1,9 +1,10 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using TaskMgrLite.Core;
 using TaskMgrLite.ViewModels;
 
-namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Diagnostics;
 
 /// <summary>
 /// UI 回归：把虚拟化列表滚到中部，再应用搜索，断言首项重新可见且计数是过滤后的值。
