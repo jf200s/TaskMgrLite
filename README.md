@@ -69,7 +69,7 @@ D:\path\to\TaskMgrLite.exe
 | `--diag-perf` | 原生结构布局、首/次帧契约、稳态零分配、SMBIOS/DXCore 降级检查 |
 | `--diag-search` | 真实窗口回归：虚拟化列表滚到底再搜索，断言首项重新可见、计数为过滤后的值 |
 | `--diag-search-restore` | 真实窗口回归：以保存的搜索词启动，断言第一屏就有可见结果 |
-| `--diag-search-empty` | 真实窗口回归：搜索 `--diag-term=` 指定的无匹配词，断言 0 行且显示空结果状态 |
+| `--diag-search-empty` | 真实窗口回归：用一个保证无匹配的搜索词（默认 `__taskmgr_no_such_process__`，可被 `--diag-term=` 覆盖），断言 0 行且显示空结果状态 |
 | `--probe-exit` | 启动 3 秒后自动退出，用于启动测量 |
 
 示例：
