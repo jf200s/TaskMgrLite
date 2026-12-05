@@ -22,7 +22,7 @@
 当前超标文件登记在 `tools/file-size-baseline.txt`：
 
 ```text
-src/TaskMgrLite/ViewModels/MainViewModel.cs=976
+src/TaskMgrLite/ViewModels/MainViewModel.cs=949
 src/TaskMgrLite/Core/SelfTest.Tree.cs=831
 ```
 

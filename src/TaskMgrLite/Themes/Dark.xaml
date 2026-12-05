@@ -16,8 +16,7 @@
                        FontSize="10"
                        TextAlignment="Center"
                        VerticalAlignment="Center"
-                       Foreground="{DynamicResource Accent}"
-                       Opacity="{Binding DataContext.SortArrowOpacity, RelativeSource={RelativeSource AncestorType=ListView}, FallbackValue=1.0}">
+                       Foreground="{DynamicResource Accent}">
                 <TextBlock.Text>
                     <MultiBinding Converter="{StaticResource SortArrow}">
                         <Binding Path="SortKey" />

@@ -16,21 +16,13 @@ public enum MainSection
 
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
-    private static readonly string[] FakeNames =
-    {
-        "chrome.exe", "Code.exe", "svchost.exe", "explorer.exe", "msedge.exe",
-        "Teams.exe", "OUTLOOK.EXE", "conhost.exe", "SearchHost.exe", "RuntimeBroker.exe",
-        "dwm.exe", "TaskMgrLite.exe", "python.exe", "node.exe", "git.exe",
-        "WindowsTerminal.exe", "SnippingTool.exe", "OneDrive.exe", "MsMpEng.exe", "Audiodg.exe"
-    };
-
     private const double BytesToMb = 1024.0 * 1024.0;
 
-    private readonly DispatcherTimer _fakeTick;
+    // --fake 压测用的假数据源；真实模式下不启动。
+    private readonly FakeProcessData _fake = new();
     private readonly DispatcherTimer _statsTimer;
     private readonly bool _statsEnabled;
     private readonly bool _probeExit;
-    private readonly Random _random = new(42);
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private readonly uint _selfPid = (uint)Environment.ProcessId;
     private readonly Dispatcher _dispatcher;
@@ -45,6 +37,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private readonly List<ProcKey> _deadKeys = new(64);
     private NodeRef[] _nodes = new NodeRef[1024];
     private int _nodeCount;
+    // 与 _nodes 按下标对齐的排序取值：树形重建时同级排序直接读它，不再查字典。
+    private NodeOrderValues[] _orderValues = new NodeOrderValues[1024];
 
     // ---- 视图层：可见序列 + 折叠状态 ----
     private readonly TreeFlattener _flattener = new();
@@ -81,8 +75,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private long _processNamesSequence = -1;
     private long _lastProcessSequence;
 
-    // 列排序状态。属于视图层但不属于某个模式：切到树形时临时挂起（树序必须保持父子相邻），
-    // 切回平铺时原样恢复。挂在 VM 上，模式切换和提权恢复共用同一份事实。
+    // 列排序状态。属于视图层但不属于某个模式：平铺交给视图排序，
+    // 树形只排同级、父子仍然相邻。挂在 VM 上，模式切换和提权恢复共用同一份事实。
     private SortState _sort = SortState.Empty;
 
     private int _uiPending;
@@ -138,12 +132,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ShowProcessesCommand = new RelayCommand(ShowProcesses);
         ShowNetworkCommand = new RelayCommand(ShowNetwork);
 
-        _fakeTick = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromSeconds(1)
-        };
-        _fakeTick.Tick += (_, _) => MutateFakeRows();
-
         _statsTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
             Interval = TimeSpan.FromSeconds(2)
@@ -159,16 +147,22 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public BulkObservableCollection<ProcessRowViewModel> Rows { get; } = new();
     public ICollectionView View { get; }
+
+    /// <summary>
+    /// 过滤条件真正落地（防抖 tick、View.Refresh 之后）时触发。窗口据此把列表滚回顶部：
+    /// 过滤后集合变短，ScrollViewer 仍停在旧偏移上，虚拟化面板不会实现任何行，
+    /// 用户看到的就是空白列表。
+    /// </summary>
+    public event EventHandler? FilterApplied;
     public bool UseRealData { get; }
     public string ModeText => _modeText;
 
     public bool IsTreeMode => _viewMode == ProcessViewMode.Tree;
     public string ModeLabel => IsTreeMode ? "切到平铺" : "切到树形";
 
-    // 列头排序箭头用；树形下箭头保留但变暗，表示排序已挂起。
+    // 列头排序箭头用。树形下排序同样生效（只排同级），箭头不变暗。
     public string? SortKey => _sort.Key;
     public ListSortDirection SortDirection => _sort.Direction;
-    public double SortArrowOpacity => IsTreeMode ? 0.3 : 1.0;
 
     public NetworkViewModel NetworkVM => _network ??= new NetworkViewModel(_dispatcher, GetProcessNameMap);
     public RelayCommand ShowProcessesCommand { get; }
@@ -222,7 +216,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (!Set(ref _searchText, value)) return;
 
             // 打字期间只重置计时器，不碰集合视图；
-            // 150ms 内没有新输入才真正 SetFlatMode + Refresh。
+            // 150ms 内没有新输入才真正应用过滤（树形重建可见序列，平铺 Refresh）。
             _searchDebounce.Stop();
             _searchDebounce.Start();
         }
@@ -237,11 +231,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         _appliedSearchText = _searchText;
 
-        // 过滤会把扁平化后的父子行拆散，所以搜索一律切平铺
-        if (!string.IsNullOrWhiteSpace(_appliedSearchText))
-            SetFlatMode();
+        // 树形的可见序列只由匹配的行组成，过滤一变就必须整表重建；平铺只需让视图重新过滤。
+        if (IsTreeMode) RebuildFromCurrentNodes(forceReset: true);
 
         View.Refresh();
+        RefreshStatusText();   // 不等下一次快照，状态栏立刻反映过滤后的行数
+
+        // 计数必须是过滤后的可见条数：平铺下 Rows 仍是全量、靠视图过滤隐藏；树形下 Rows 已是匹配集合。
+        OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(IsEmptySearchResult));
+        FilterApplied?.Invoke(this, EventArgs.Empty);
     }
 
     public string StatusText
@@ -250,9 +249,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         private set => Set(ref _statusText, value);
     }
 
+    /// <summary>
+    /// 过滤后的可见条数（ICollectionView 的 Count 已应用 FilterRow）。
+    /// TotalCount 是过滤前的进程总数：树形搜索时 Rows 只含匹配行，总数不能从 Rows.Count 拿。
+    /// </summary>
+    public int VisibleCount => View is ListCollectionView view ? view.Count : Rows.Count;
+    public int TotalCount => _rowsByKey.Count;
+
     public string CountText => IsTreeMode
-        ? $"{Rows.Count} / {_rowsByKey.Count} 个进程"
-        : $"{Rows.Count} 个进程";
+        ? $"{VisibleCount} / {_rowsByKey.Count} 个进程"
+        : $"{VisibleCount} 个进程";
+
+    /// <summary>搜索有生效但一条也不匹配：列表需要明确说“没有匹配”，而不是留一片空白。</summary>
+    public bool IsEmptySearchResult => VisibleCount == 0 && !string.IsNullOrWhiteSpace(_appliedSearchText);
 
     public void Start()
     {
@@ -264,7 +273,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             LoadFakeRows();
             StartupProbe.MarkDataReady();
-            _fakeTick.Start();
+            _fake.StartMutating(() => Rows);
         }
 
         if (_statsEnabled)
@@ -387,16 +396,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             ProcessSample s = buffer[i];
             ProcKey key = new(s.Pid, s.CreateTime);
 
-            if (_rowsByKey.TryGetValue(key, out ProcessRowViewModel? row))
-            {
-                row.CpuPercent = s.CpuPercent;
-                row.MemoryMb = s.WorkingSetPrivate / BytesToMb;
-                row.HandleCount = s.HandleCount;
-            }
-            else
-            {
-                _rowsByKey[key] = CreateRow(in s);
-            }
+            if (!_rowsByKey.TryGetValue(key, out ProcessRowViewModel? row))
+                _rowsByKey[key] = row = CreateRow(in s);
+
+            row.CpuPercent = s.CpuPercent;
+            row.MemoryMb = s.WorkingSetPrivate / BytesToMb;
+            row.HandleCount = s.HandleCount;
+            _orderValues[i] = new(s.Name, row.CpuPercent, row.MemoryMb, row.HandleCount);   // 同级排序取值，与行属性同源
 
             if (s.Pid == _selfPid)
                 _selfSample = s;
@@ -409,12 +415,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         // 4) 重建可见序列（树或平铺）
         RebuildFromCurrentNodes();
 
-        StatusText = IsTreeMode
-            ? $"树形 · 可见 {Rows.Count} / 共 {_rowsByKey.Count} · 折叠 {_collapsed.Count}"
-              + DescribePendingSort()
-            : $"平铺 · {_rowsByKey.Count} 条" + DescribeStoredSort();
+        RefreshStatusText();
 
         OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(IsEmptySearchResult));
 
         if (!_firstApplied)
         {
@@ -622,7 +626,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         _network?.Dispose();
-        _fakeTick.Stop();
+        _fake.StopMutating();
         _statsTimer.Stop();
         _searchDebounce.Stop();
         _commandLines.Dispose();
@@ -634,21 +638,25 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // ---------------- 树 / 平铺 ----------------
 
     /// <summary>
-    /// 从当前节点集重建可见序列。只依赖 _nodes/_collapsed/_viewMode，
-    /// 不依赖快照，所以折叠、切模式、排序都能立刻生效。
+    /// 从当前节点集重建可见序列。只依赖节点表、折叠状态、视图模式、排序和搜索词，
+    /// 不依赖快照，所以折叠、切模式、排序、搜索都能立刻生效。
     ///
-    /// 树模式下展平会顺便填 _parentsWithChildren；展平完成后立即释放
-    /// “没有子节点”的折叠 key。这一步不改变本轮可见行（叶子没有子行可藏），
-    /// 只保证下一次有新子进程出生时按默认展开处理。
+    /// 树模式下展平会顺便填 _parentsWithChildren，展平后立即释放“没有子节点”的折叠 key
+    /// （叶子没有子行可藏，释放只保证之后有新子进程出生时按默认展开处理）。
+    /// forceReset 用于整表换序（切模式、换排序列、改搜索词）：一次 Reset 比几百次 Move 便宜得多；平时增量同步。
     /// </summary>
-    private void RebuildFromCurrentNodes()
+    private void RebuildFromCurrentNodes(bool forceReset = false)
     {
         _desired.Clear();
 
         if (_viewMode == ProcessViewMode.Tree)
         {
-            _flattener.Flatten(_nodes, _nodeCount, _collapsed, _desired, _parentsWithChildren);
-            CollapseState.Prune(_collapsed, _hasNoChildren);
+            // 同级按当前列排序（没选列时按名称、PID）；搜索生效时只由匹配的行建树。
+            _flattener.Flatten(_nodes, _nodeCount, _collapsed, _desired, _parentsWithChildren,
+                new TreeOrderOptions(_sort, _orderValues, _appliedSearchText));
+            // 搜索生效时不做叶子剪枝：子进程只是被过滤掉，并没有退出，折叠状态要留到搜索清空后。
+            if (string.IsNullOrWhiteSpace(_appliedSearchText))
+                CollapseState.Prune(_collapsed, _hasNoChildren);
         }
         else
         {
@@ -674,7 +682,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 _pendingAdds.Add(_rowsByKey[_desired[i].Key]);
             Rows.AddRangeReset(_pendingAdds);
 
-            // 恢复模式下首屏直接按保存的排序显示；树形/无排序时是空操作。
+            // 恢复模式下首屏直接按保存的排序显示。这里只管平铺视图；树形的顺序在展平时已按同级排好。
             ApplyStoredSort();
         }
         else
@@ -687,7 +695,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 _syncScratch,
                 bulkThreshold: 32,
                 bulkBuffer: _pendingAdds,
-                replaceAll: Rows.ReplaceAll);
+                replaceAll: Rows.ReplaceAll,
+                forceReplaceAll: forceReset);
         }
 
         for (int i = 0; i < _desired.Count; i++)
@@ -742,8 +751,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (migrate)
             SelectedRow = row;
 
-        StatusText = $"树形 · 可见 {Rows.Count} / 共 {_rowsByKey.Count} · 折叠 {_collapsed.Count}"
-                     + DescribePendingSort();
+        RefreshStatusText();
         return true;
     }
 
@@ -753,23 +761,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         _viewMode = ProcessViewMode.Tree;
 
-        // 树序和列排序互斥：树形下父子必须相邻，所以只挂起排序、不清除。
-        // 排序条件保留在 _sort，切回平铺时恢复。
+        // 树形顺序来自展平结果，视图自带的排序必须撤掉，否则会把父子行重新打散。
+        // 排序条件保留在 _sort：同级按它排，切回平铺时原样交给视图。
         if (View is ListCollectionView view && view.SortDescriptions.Count > 0)
         {
             using (view.DeferRefresh())
                 view.SortDescriptions.Clear();
         }
 
-        RebuildFromCurrentNodes();
+        RebuildFromCurrentNodes(forceReset: true);
 
         OnPropertyChanged(nameof(IsTreeMode));
         OnPropertyChanged(nameof(ModeLabel));
-        OnPropertyChanged(nameof(SortArrowOpacity));
         OnPropertyChanged(nameof(CountText));
 
-        StatusText = $"树形 · 可见 {Rows.Count} / 共 {_rowsByKey.Count} · 折叠 {_collapsed.Count}"
-                     + DescribePendingSort();
+        RefreshStatusText();
     }
 
     public void SetFlatMode()
@@ -777,46 +783,42 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (_viewMode == ProcessViewMode.Flat) return;
 
         _viewMode = ProcessViewMode.Flat;
-        RebuildFromCurrentNodes();
+        RebuildFromCurrentNodes(forceReset: true);
 
-        // 回到平铺时恢复切换前的排序，避免“切一趟树形排序就丢了”。
+        // 回到平铺时把排序交还给视图，避免“切一趟树形排序就丢了”。
         ApplyStoredSort();
 
         OnPropertyChanged(nameof(IsTreeMode));
         OnPropertyChanged(nameof(ModeLabel));
-        OnPropertyChanged(nameof(SortArrowOpacity));
         OnPropertyChanged(nameof(CountText));
 
-        StatusText = $"平铺 · {_rowsByKey.Count} 条" + DescribeStoredSort();
+        RefreshStatusText();
     }
 
     public void ApplySort(SortState sort)
     {
-        // 先落排序字段，再切模式：SetFlatMode 内部的 ApplyStoredSort 会直接
-        // 用上新排序，避免"先按旧序排一遍、再按新序排一遍"的重复刷新。
+        // 先落排序字段再刷新，视图和树形重建都用新排序，避免“先按旧序排一遍、再按新序排一遍”。
         _sort = sort;
         OnPropertyChanged(nameof(SortKey));
         OnPropertyChanged(nameof(SortDirection));
 
-        if (_viewMode == ProcessViewMode.Flat)
-        {
-            ApplyStoredSort();
-        }
-        else
-        {
-            SetFlatMode();   // 排序即平铺
-        }
+        // 平铺交给视图排序；树形只重排同级，不切模式。
+        if (_viewMode == ProcessViewMode.Flat) ApplyStoredSort();
+        else RebuildFromCurrentNodes(forceReset: true);
 
-        StatusText = $"平铺 · {_rowsByKey.Count} 条" + DescribeStoredSort();
+        RefreshStatusText();
     }
 
-    /// <summary>
-    /// 列头点击：同一列在升序/降序之间翻转，换一列则从升序开始。
-    /// 树形下点列头会先切平铺（排序即平铺），再应用排序。
-    /// </summary>
+    /// <summary>状态栏跟随当前模式。切模式、改排序、改搜索词之后调用；每秒快照也会刷新一次。</summary>
+    private void RefreshStatusText() =>
+        StatusText = IsTreeMode
+            ? $"树形 · 可见 {Rows.Count} / 共 {_rowsByKey.Count} · 折叠 {_collapsed.Count}" + DescribeStoredSort()
+            : $"平铺 · {FlatCountText} 条" + DescribeStoredSort();
+
+    /// <summary>列头点击：同一列在升序/降序之间翻转，换一列则从默认方向开始。两种模式下都就地生效。</summary>
     public void ToggleSort(string propertyName) => ApplySort(_sort.Next(propertyName));
 
-    /// <summary>把当前挂起的排序条件应用到视图。树形或无排序时是空操作。</summary>
+    /// <summary>把排序条件交给平铺视图。树形或无排序时是空操作：树形顺序来自展平结果。</summary>
     private void ApplyStoredSort()
     {
         if (!_sort.ShouldApply(_viewMode)) return;
@@ -831,13 +833,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>树形下排序被挂起时，在状态栏说清楚它还在，只是没生效。</summary>
-    private string DescribePendingSort() =>
-        _sort.IsSuspended(_viewMode)
-            ? $"（按 {SortState.ColumnName(_sort.Key!)} 的排序已保留，切回平铺恢复）"
-            : string.Empty;
+    /// <summary>平铺计数：搜索生效时写成“可见 / 总数”，否则只写总数。</summary>
+    private string FlatCountText => string.IsNullOrWhiteSpace(_appliedSearchText)
+        ? $"{_rowsByKey.Count}"
+        : $"{VisibleCount} / {_rowsByKey.Count}";
 
-    /// <summary>平铺下显示当前生效的排序，让用户知道排序没有丢。</summary>
+    /// <summary>状态栏里显示当前生效的排序。两种模式下排序都生效：平铺由视图排，树形只排同级。</summary>
     private string DescribeStoredSort() =>
         !_sort.HasSort
             ? string.Empty
@@ -847,6 +848,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         if (_nodes.Length < count)
             Array.Resize(ref _nodes, Math.Max(count, _nodes.Length * 2));
+        if (_orderValues.Length < count)
+            Array.Resize(ref _orderValues, Math.Max(count, _orderValues.Length * 2));
     }
 
     private static ProcessRowViewModel CreateRow(in ProcessSample s) => new(
@@ -865,59 +868,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // ---------------- 假数据（UI 压测用） ----------------
 
+    /// <summary>造数在 FakeProcessData 里；把行装进集合和节点表这一步与真实快照共用同一套结构。</summary>
     private void LoadFakeRows()
     {
-        const int total = 400;
-        EnsureNodeCapacity(total);
+        EnsureNodeCapacity(FakeProcessData.Total);
 
         SelectedRow = null;
         _rowsByKey.Clear();
         _collapsed.Clear();
 
-        for (int i = 0; i < total; i++)
+        int i = 0;
+        foreach ((ProcessRowViewModel row, NodeRef node, NodeOrderValues values) in _fake.Build())
         {
-            string name = FakeNames[_random.Next(FakeNames.Length)];
-            uint pid = (uint)(1000 + i * 4);
-
-            int parentIndex = i < 5 ? -1 : Math.Max(0, i - _random.Next(1, 6));
-            uint parentPid = parentIndex < 0 ? 0u : (uint)(1000 + parentIndex * 4);
-
-            long createTime = DateTime.UtcNow.Ticks + i;
-
-            var row = new ProcessRowViewModel(
-                pid, parentPid, name, 0, createTime, DateTime.Now.AddMinutes(-i))
-            {
-                CpuPercent = Math.Round(_random.NextDouble() * 8.0, 1),
-                MemoryMb = Math.Round(8 + _random.NextDouble() * 420, 1),
-                HandleCount = (uint)_random.Next(40, 1800),
-                CommandLine = $"\"C:\\Program Files\\{name}\" --spike-id {i}",
-                ImagePath = $@"C:\Fake\{name}",
-                UserName = Environment.UserName
-            };
-
-            ProcKey key = new(pid, createTime);
-            _rowsByKey[key] = row;
-            _nodes[i] = new NodeRef(key, parentPid);
+            _rowsByKey[row.KeyStruct] = row;
+            _nodes[i] = node;
+            _orderValues[i] = values;
+            i++;
         }
 
-        _nodeCount = total;
+        _nodeCount = i;
         RebuildFromCurrentNodes();
         OnPropertyChanged(nameof(CountText));
 
-        StatusText = $"假数据 400 行 · 树形 · 每秒随机改写 120 行属性（--fake）";
-    }
-
-    private void MutateFakeRows()
-    {
-        if (Rows.Count == 0) return;
-
-        int updates = Math.Min(120, Rows.Count);
-        for (int i = 0; i < updates; i++)
-        {
-            ProcessRowViewModel row = Rows[_random.Next(Rows.Count)];
-            row.CpuPercent = Math.Round(_random.NextDouble() * 12.0, 1);
-            row.MemoryMb = Math.Max(0.5, Math.Round(row.MemoryMb + (_random.NextDouble() - 0.5) * 3, 1));
-        }
+        StatusText = _fake.Description;
     }
 
     // ---------------- 统计 ----------------

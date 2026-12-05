@@ -18,7 +18,10 @@ public readonly record struct UiState(
     public const int MaxSearchLength = 256;
     public const int MaxCollapsed = 4096;
 
-    /// <summary>裁剪到可接受范围；搜索非空时按现有规则强制平铺。</summary>
+    /// <summary>
+    /// 裁剪到可接受范围。搜索词和视图模式各自独立：树形下搜索只由匹配的行建树，
+    /// 所以搜索非空不再强制平铺，提权前后保持同一个模式。
+    /// </summary>
     public UiState Normalize()
     {
         string search = SearchText ?? string.Empty;
@@ -29,13 +32,9 @@ public readonly record struct UiState(
         if (collapsed.Length > MaxCollapsed)
             Array.Resize(ref collapsed, MaxCollapsed);
 
-        ProcessViewMode mode = string.IsNullOrWhiteSpace(search)
-            ? ViewMode
-            : ProcessViewMode.Flat;
-
         return new UiState(
             search,
-            mode,
+            ViewMode,
             collapsed,
             SavedAtUtc,
             SortState.NormalizeKey(SortKey),

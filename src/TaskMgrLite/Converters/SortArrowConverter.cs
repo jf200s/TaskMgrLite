@@ -6,7 +6,7 @@ namespace TaskMgrLite.Converters;
 
 /// <summary>
 /// 列头排序箭头：列 key 与当前排序 key 一致时，升序返回 ▲，降序返回 ▼。
-/// 树形下仍保留箭头，由 Opacity 绑定变暗表示排序已挂起。
+/// 树形和平铺下箭头一样亮：树形下排序只作用于同级，但同样生效。
 /// </summary>
 public sealed class SortArrowConverter : IMultiValueConverter
 {

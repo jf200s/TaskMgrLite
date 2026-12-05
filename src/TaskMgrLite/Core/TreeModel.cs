@@ -67,6 +67,11 @@ public static class TreeSelection
 /// 复杂度 O(n)：计数排序建 children 索引，显式栈做 DFS。
 /// 所有缓冲跨调用复用；稳定状态下每次调用零托管分配。
 ///
+/// 可选的 <see cref="TreeOrderOptions"/> 再加两条规则：
+///   - 同级排序：根和每个父节点的子节点各成一组，组内按规则排，前序结构不变；
+///     顺序不是实时的，只有组成员或排序条件变化才重排（见 <see cref="SiblingLayout"/>）；
+///   - 搜索过滤：只有匹配的节点进树，父进程不匹配的节点升为根，深度从 0 起算。
+///
 /// 五个边界：
 ///   1. ParentPid == 0 → 根。Windows 里 Idle 进程本身就是 PID 0，
 ///      不能因为“PID 0 在表里”就把所有孤儿挂到 Idle 下面；
@@ -76,10 +81,17 @@ public static class TreeSelection
 ///      这是快照内唯一能做的防串线校验；
 ///   4. 成环（理论上只可能来自脏数据）→ 访问标记 + 兜底补发，保证每个节点最多出现一次；
 ///   5. 折叠只影响“是否展开子节点”，节点自己被折叠时仍然可见。
+///
+/// 搜索过滤只决定哪些行出现，不改变父子关系本身；杀进程树用的仍是完整结构。
 /// </summary>
 public sealed class TreeFlattener
 {
     private readonly Dictionary<uint, int> _pidToIndex = new(1024);
+    private readonly SiblingLayout _layout = new();
+
+    // 仅在带搜索的 Flatten 期间参与判定：1 = 匹配搜索、进树；0 = 不匹配，整行不出现。
+    private byte[] _included = new byte[1024];
+    private bool _filtering;
 
     private int[] _childStart = new int[1025];
     private int[] _childCount = new int[1024];
@@ -95,19 +107,32 @@ public sealed class TreeFlattener
     /// 可选。填成“当前快照里至少有一个合法子节点的进程 key”。
     /// 折叠集合用它做叶子剪枝：没有子节点的折叠状态没有意义，必须释放。
     /// 集合由调用方复用，方法内部只 Clear + Add，不新建对象。
+    /// 搜索生效时只算“匹配的子节点”，与界面上有没有展开箭头保持一致。
+    /// </param>
+    /// <param name="options">
+    /// 可选。同级排序 + 搜索过滤，见 <see cref="TreeOrderOptions"/>。默认值保持旧行为。
     /// </param>
     public void Flatten(
         NodeRef[] nodes,
         int count,
         HashSet<ProcKey> collapsed,
         List<FlatNode> output,
-        HashSet<ProcKey>? parentsWithChildren = null)
+        HashSet<ProcKey>? parentsWithChildren = null,
+        in TreeOrderOptions options = default)
     {
         output.Clear();
         parentsWithChildren?.Clear();
+
+        // 必须先于早退赋值：上一轮的过滤状态不能漏到下一次（可能是杀进程树的建索引）。
+        _filtering = options.IsFiltering;
+
         if (count <= 0) return;
 
-        int rootCount = BuildIndex(nodes, count, parentsWithChildren);
+        // 匹配标记写进 _included，必须先保证它装得下本轮节点数。
+        EnsureCapacity(count);
+        if (_filtering) MarkIncluded(nodes, count, options);
+
+        int rootCount = BuildIndex(nodes, count, parentsWithChildren, options);
 
         // ---- pass 1：结构可达性（忽略折叠）----
         // 必须单独算一遍。否则成环兜底会把「因为折叠而没发」的子树当成孤儿重新发出来，
@@ -156,6 +181,7 @@ public sealed class TreeFlattener
         for (int i = 0; i < count; i++)
         {
             if (_reachable[i] != 0 || _visited[i] != 0) continue;
+            if (_filtering && _included[i] == 0) continue;
 
             sp = 0;
             _stackNode[sp] = i;
@@ -163,13 +189,21 @@ public sealed class TreeFlattener
             sp++;
             Drain(ref sp, nodes, collapsed, output);
         }
+
+        // 记住这次的顺序：下一帧成员没变的同级组直接沿用，数值变化不会让行来回跳。
+        if (options.HasOrder) _layout.Remember(output);
     }
 
     /// <summary>
     /// 建索引：pid → index、childCount、children 区间、roots。
     /// Flatten 与杀进程树的后序计划共用这一套父关系判定，避免两套规则漂移。
+    /// 搜索生效时不匹配的节点既不当根也不当子节点，直接跳过。
     /// </summary>
-    private int BuildIndex(NodeRef[] nodes, int count, HashSet<ProcKey>? parentsWithChildren)
+    private int BuildIndex(
+        NodeRef[] nodes,
+        int count,
+        HashSet<ProcKey>? parentsWithChildren,
+        in TreeOrderOptions options)
     {
         EnsureCapacity(count);
 
@@ -191,6 +225,8 @@ public sealed class TreeFlattener
         int rootCount = 0;
         for (int i = 0; i < count; i++)
         {
+            if (_filtering && _included[i] == 0) continue;
+
             if (TryResolveParent(nodes, i, out int parent))
             {
                 _childCount[parent]++;
@@ -215,6 +251,8 @@ public sealed class TreeFlattener
 
         for (int i = 0; i < count; i++)
         {
+            if (_filtering && _included[i] == 0) continue;
+
             if (TryResolveParent(nodes, i, out int parent))
             {
                 int slot = _childStart[parent] + _cursor[parent]++;
@@ -222,7 +260,43 @@ public sealed class TreeFlattener
             }
         }
 
+        SortSiblings(nodes, count, options, rootCount);
+
         return rootCount;
+    }
+
+    /// <summary>
+    /// 搜索生效时按节点下标标出匹配的行。名称直接取排序取值表，不做字典查找。
+    /// </summary>
+    private void MarkIncluded(NodeRef[] nodes, int count, in TreeOrderOptions options)
+    {
+        string query = options.Filter!;
+        NodeOrderValues[]? values = options.Values;
+
+        for (int i = 0; i < count; i++)
+        {
+            string name = values is not null && i < values.Length ? values[i].Name : string.Empty;
+            _included[i] = ProcessFilter.Matches(name, nodes[i].Key.Pid, query) ? (byte)1 : (byte)0;
+        }
+    }
+
+    /// <summary>
+    /// 同级排序：根一组，每个父节点的子节点区间各一组。叶子区间自然跳过。
+    /// 只调整组内顺序，DFS 仍然是前序，父子仍然相邻。
+    /// 什么时候按列重排、什么时候沿用上一次的顺序，见 <see cref="SiblingLayout"/>。
+    /// </summary>
+    private void SortSiblings(NodeRef[] nodes, int count, in TreeOrderOptions options, int rootCount)
+    {
+        if (!options.HasOrder) return;
+
+        _layout.Begin(nodes, count, options.Sort, options.Values!);
+        _layout.Sort(_roots, 0, rootCount, roots: true, nodes);
+
+        for (int p = 0; p < count; p++)
+        {
+            int n = _childCount[p];
+            if (n > 1) _layout.Sort(_childIndex, _childStart[p], n, roots: false, nodes, nodes[p].Key);
+        }
     }
 
     /// <summary>
@@ -242,7 +316,9 @@ public sealed class TreeFlattener
         output.Clear();
         if (count <= 0 || root.Pid == 0) return false;
 
-        BuildIndex(nodes, count, parentsWithChildren: null);
+        // 杀进程树看的是完整结构：不受搜索过滤和同级排序影响。
+        _filtering = false;
+        BuildIndex(nodes, count, parentsWithChildren: null, default);
 
         if (!_pidToIndex.TryGetValue(root.Pid, out int rootIndex))
             return false;
@@ -272,10 +348,11 @@ public sealed class TreeFlattener
     }
 
     /// <summary>
-    /// 判断 nodes[index] 的父候选是否合法。三个拒绝条件：
+    /// 判断 nodes[index] 的父候选是否合法。四个拒绝条件：
     ///   - ParentPid == 0：没有父进程。注意 Idle 进程自身就是 PID 0，不能反查它；
     ///   - 父候选是节点自己；
-    ///   - 父候选的创建时间晚于子进程：PID 被复用，旧父已死，子进程应升为根。
+    ///   - 父候选的创建时间晚于子进程：PID 被复用，旧父已死，子进程应升为根；
+    ///   - 搜索生效时父候选不匹配：子进程在界面上不该挂在看不见的父进程下面，升为根。
     /// </summary>
     private bool TryResolveParent(NodeRef[] nodes, int index, out int parent)
     {
@@ -288,6 +365,12 @@ public sealed class TreeFlattener
             return false;
 
         if (parent == index)
+        {
+            parent = -1;
+            return false;
+        }
+
+        if (_filtering && _included[parent] == 0)
         {
             parent = -1;
             return false;
@@ -345,6 +428,7 @@ public sealed class TreeFlattener
             Array.Resize(ref _roots, size);
             Array.Resize(ref _visited, size);
             Array.Resize(ref _reachable, size);
+            Array.Resize(ref _included, size);
         }
 
         if (_childStart.Length < count + 1)
@@ -419,6 +503,9 @@ public static class CollapseState
 /// 正常情况下树上只有三种变化：新增节点、删除节点、整棵子树展开/折叠，
 /// 所以两指针一遍就能处理完；只有“父进程退出导致子树改挂到根”这种少见情况
 /// 才会走到线性查找 + 移动。
+///
+/// 整表换序（切模式、换排序列、搜索词变化）不适合逐条移动：几百次 Move 事件
+/// 比一次 Reset 慢得多。这种时候由调用方传 forceReplaceAll。
 /// </summary>
 public static class VisibleListSync
 {
@@ -430,14 +517,15 @@ public static class VisibleListSync
         HashSet<ProcKey> scratch,
         int bulkThreshold = 32,
         List<T>? bulkBuffer = null,
-        Action<IList<T>>? replaceAll = null)
+        Action<IList<T>>? replaceAll = null,
+        bool forceReplaceAll = false)
     {
         // 批量展开/折叠：逐条 Insert 会触发几百次 CollectionChanged，
         // ListCollectionView 会同步重建/重排，直接把 UI 卡死。
-        // 数量差超过阈值时整表 Reset 一次。
+        // 数量差超过阈值（或调用方明确要求整表换序）时整表 Reset 一次。
         if (bulkBuffer is not null &&
             replaceAll is not null &&
-            Math.Abs(desiredKeys.Count - target.Count) > bulkThreshold)
+            (forceReplaceAll || Math.Abs(desiredKeys.Count - target.Count) > bulkThreshold))
         {
             bulkBuffer.Clear();
             for (int i = 0; i < desiredKeys.Count; i++)
