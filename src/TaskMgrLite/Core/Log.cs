@@ -8,7 +8,7 @@ namespace TaskMgrLite.Core;
 /// 三通道日志：
 ///   1. 控制台（仅 --stats 时挂接，方便现场看）
 ///   2. %TEMP%\TaskMgrLite\run.log（测量脚本读这里）
-///   3. &lt;程序目录&gt;\logs\run.log（双写一份，Claude 的沙箱只能读项目文件夹）
+///   3. &lt;程序目录&gt;\logs\run.log（镜像一份，不依赖 %TEMP% 路径即可直接查看）
 /// 3 打不开时（例如装在 Program Files）静默跳过，不影响 1 和 2。
 /// </summary>
 public static class Log

@@ -4,7 +4,12 @@ using System.Text;
 namespace TaskMgrLite.Interop;
 
 /// <summary>
-/// 本工程用到的全部 P/Invoke。集中放一处，方便审计句柄生命周期。
+/// 进程、令牌等通用 P/Invoke。工程里的原生声明按来源分文件放在 Interop/：
+///   - NativeMethods.cs：ntdll / kernel32 / advapi32 的进程与句柄相关声明；
+///   - MetricsNative.cs：性能计数器、内存、网卡结构体与 iphlpapi 声明；
+///   - DxCoreNative.cs：DXCore COM 接口（vtable 布局必须原样保留）；
+///   - PortNative.cs：TCP / UDP 端口表查询。
+/// 按来源分文件而不是全塞一处，是因为各块的布局审计和句柄生命周期互不相干。
 /// </summary>
 internal static class NativeMethods
 {
@@ -25,7 +30,6 @@ internal static class NativeMethods
     public const int TokenUser = 1;
 
     public const uint WAIT_OBJECT_0 = 0x0000_0000u;
-    public const uint WAIT_TIMEOUT = 0x0000_0102u;
 
     public const int ERROR_ACCESS_DENIED = 5;
     public const int ERROR_INVALID_HANDLE = 6;
