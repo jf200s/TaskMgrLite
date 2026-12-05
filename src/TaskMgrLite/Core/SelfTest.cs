@@ -103,6 +103,9 @@ public static partial class SelfTest
         Check("tree sibling order is sticky between snapshots", TreeSiblingOrderIsStickyBetweenSnapshots);
         Check("tree sibling order under filter change", TreeSiblingOrderUnderFilterChange);
         Check("tree sibling order after reappearing rows", TreeSiblingOrderReappearingRowsResort);
+        Check("tree sibling order after a parent exits", TreeSiblingOrderAfterParentExit);
+        Check("tree sibling order when the filter widens", TreeSiblingOrderWhenFilterWidens);
+        Check("tree sibling order keeps a late promoted row last", TreeSiblingOrderPromotedRowWithLatePosition);
         Check("tree sibling sort handles large groups", TreeSiblingSortLargeGroups);
         Check("tree sibling sort matches linq oracle", SiblingSortMatchesLinqOracle);
         Check("tree filter rebuilds the forest", TreeFilterRebuildsForest);

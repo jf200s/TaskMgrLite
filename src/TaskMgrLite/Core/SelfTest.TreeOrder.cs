@@ -431,6 +431,99 @@ public static partial class SelfTest
         ExpectPids(new uint[] { 10, 12, 11, 13, 20, 21, 22, 30, 31, 32, 40 }, output, "reappearing rows are re-sorted by column");
     }
 
+    private static void TreeSiblingOrderAfterParentExit()
+    {
+        // 父进程 10 退出后，它的子进程 11、13、12 被提升为根：它们一直可见，
+        // 于是带着旧组（10 的子节点组）里的旧位置进入根这一组。
+        NodeRef[] nodes = ForestNodes();
+        NodeOrderValues[] values = ForestValues();
+        var flattener = new TreeFlattener();
+        var output = new List<FlatNode>();
+        var collapsed = new HashSet<ProcKey>();
+        var sort = new SortState("MemoryMb", ListSortDirection.Descending);
+
+        flattener.Flatten(nodes, nodes.Length, collapsed, output, null, new TreeOrderOptions(sort, values, null));
+        ExpectPids(new uint[] { 10, 11, 13, 12, 20, 21, 22, 30, 31, 32, 40 }, output, "before the parent exits");
+
+        // 让“老成员的原顺序”与“当前数值顺序”不一致：20 掉到 10 MB，40 涨到 500 MB。
+        // 顺序不是实时的，已有根仍按 20、30、40 排；如果修复前把 20 或 40 当成新成员按数值重插，
+        // 40 会跳到最前、20 会被挤到后面，老成员之间的相对顺序就变了。
+        SetMemory(values, 20, 10);
+        SetMemory(values, 40, 500);
+
+        NodeRef[] orphans = nodes.Where(n => n.Key.Pid != 10).ToArray();
+        NodeOrderValues[] orphanValues = values.Where((v, i) => nodes[i].Key.Pid != 10).ToArray();
+
+        flattener.Flatten(orphans, orphans.Length, collapsed, output, null,
+            new TreeOrderOptions(sort, orphanValues, null));
+
+        // 原有根 20(10)、30(60)、40(500) 的相对顺序原样不动（数值变了也不实时重排）；
+        // 被提升的 11(300)、13(200)、12(50) 算作这一组的新成员，按 PID 顺序逐个按当前数值插进去：
+        // 11、12 插在 20 前面，13 再插到 12 前面，于是根的顺序是 11、13、12、20、30、40。
+        // 修复前它们占着旧位置，40 会被当成新成员跳到最前、20 被挤到后面。
+        ExpectPids(
+            new uint[] { 11, 13, 12, 20, 21, 22, 30, 31, 32, 40 },
+            output,
+            "promoted orphans join as new members");
+        ExpectDepths(new int[] { 0, 0, 0, 0, 1, 1, 0, 1, 2, 0 }, output, "promoted depths");
+    }
+
+    private static void TreeSiblingOrderWhenFilterWidens()
+    {
+        NodeRef[] nodes = ForestNodes();
+        NodeOrderValues[] values = ForestValues();
+        var flattener = new TreeFlattener();
+        var output = new List<FlatNode>();
+        var collapsed = new HashSet<ProcKey>();
+        var sort = new SortState("MemoryMb", ListSortDirection.Descending);
+
+        // 只看含 "o" 的行：31 的父进程 30 不匹配，31 升为根；11、12 在 10 下面，21、22 在 20 下面。
+        flattener.Flatten(nodes, nodes.Length, collapsed, output, null, new TreeOrderOptions(sort, values, "o"));
+        ExpectPids(new uint[] { 31, 10, 11, 12, 20, 21, 22 }, output, "narrow filter");
+
+        // 换成 "e"：30 重新出现，一直可见的 31 挂回 30 下面（深度 1）；同时 10 不再匹配，
+        // 一直可见的 11、12 被提升为根。30 的子节点组整组都是换过组的成员（30 消失时它们
+        // 都被提升为根），组里没有老成员，所以按当前数值整组排；根这一组只保留一直可见的
+        // 20，其余新成员按数值插进去。旧位置真正会造成乱序的是“组里还有老成员”的场合，
+        // 见 TreeSiblingOrderAfterParentExit。
+        flattener.Flatten(nodes, nodes.Length, collapsed, output, null, new TreeOrderOptions(sort, values, "e"));
+        ExpectPids(new uint[] { 11, 13, 20, 21, 30, 31 }, output, "widened filter");
+        ExpectDepths(new int[] { 0, 0, 0, 1, 0, 1 }, output, "widened depths");
+    }
+
+    private static void TreeSiblingOrderPromotedRowWithLatePosition()
+    {
+        // 换组节点的旧位置本来就晚于本组所有老成员：修复前后都该落在最后，再按当前数值插进去。
+        // 这条特征化用例防止“把旧位置一律作废”的修法改变这种正常路径。
+        NodeRef[] nodes = Nodes((1, 0), (2, 0), (3, 0), (4, 3));
+        var values = new[]
+        {
+            new NodeOrderValues("a", 0, 100, 0),
+            new NodeOrderValues("b", 0, 90, 0),
+            new NodeOrderValues("p", 0, 10, 0),
+            new NodeOrderValues("x", 0, 95, 0),
+        };
+
+        var flattener = new TreeFlattener();
+        var output = new List<FlatNode>();
+        var collapsed = new HashSet<ProcKey>();
+        var sort = new SortState("MemoryMb", ListSortDirection.Descending);
+
+        flattener.Flatten(nodes, nodes.Length, collapsed, output, null, new TreeOrderOptions(sort, values, null));
+        ExpectPids(new uint[] { 1, 2, 3, 4 }, output, "before the parent exits");
+
+        // 3 退出：4 升为根，旧位置是上一帧的最后一行（比 1、2 都晚）。
+        NodeRef[] promoted = nodes.Where(n => n.Key.Pid != 3).ToArray();
+        NodeOrderValues[] promotedValues = values.Where((v, i) => nodes[i].Key.Pid != 3).ToArray();
+
+        flattener.Flatten(promoted, promoted.Length, collapsed, output, null,
+            new TreeOrderOptions(sort, promotedValues, null));
+
+        // 1、2 的相对顺序不变；4(95) 是这一组的新成员，按数值插在 1(100) 和 2(90) 之间。
+        ExpectPids(new uint[] { 1, 4, 2 }, output, "late promoted row is inserted by value");
+        ExpectDepths(new int[] { 0, 0, 0 }, output, "late promoted depths");
+    }
+
     private static void TreeSiblingSortLargeGroups()
     {
         // 300 个子进程：超过插入排序的阈值，走堆排序路径。根仍然在最前，子进程仍然紧随其后。
