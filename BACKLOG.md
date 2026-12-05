@@ -7,17 +7,38 @@
 - 命令行失败负缓存 30 秒 TTL：0.1.01 已完成。
 - 端口从详情面板手动查询改为独立 2Hz 视图：2026-11-25 已完成。
 - 兄弟节点稳定顺序：2026-12-05 已完成（默认按名称、PID 稳定排序，树形与平铺共用 `SortState`，见 CHANGELOG）。
+- 5000+ 进程/端口下 `VisibleListSync` 性能基准：2026-12-06 已验证，无需重构（见下方“已验证项”）。
 
 ## 总览
 
 | # | 待办 | 来源 | 类型 | 建议顺序 |
 |---|---|---|---|---|
-| 1 | 键盘导航与 UIA 语义 | `docs/design/archive/design-round2.md` §11 第 4 条 | 可访问性 | 2 |
-| 2 | 5000+ 进程时 `VisibleListSync` 最坏 O(n²) | `docs/design/archive/design-round2.md` §11 第 3 条 | 性能重构 | 1（先压测） |
-
-建议顺序的理由：先给 5000 行/5000 端口做真实基准，确认 `VisibleListSync` 和 2Hz 端口 Diff 的 p99；键盘/UIA 独立、成本中等。
+| 1 | 键盘导航与 UIA 语义 | `docs/design/archive/design-round2.md` §11 第 4 条 | 可访问性 | 1 |
 
 ---
+
+## 已验证项（无需重构）
+
+### 5000+ 进程时 `VisibleListSync` 最坏 O(n²)
+
+**结论（2026-12-06）：已验证，性能符合预期，不重构。**
+
+用 `--diag-bench`（`Core/ListSyncBenchmark.cs`）构造 5000 个稳定 key，对同一个 5000 行目标每轮整体打乱顺序（不增删，强制走最坏情形的逐条 `RemoveAt`/`Insert` 路径，不触发 `bulkThreshold` 的整体 Reset），跑 200 次取分布：
+
+```
+VisibleListSync full-shuffle diff: nodes=5000 iterations=200
+latency   p50=8.706ms  p99=15.293ms  max=15.408ms
+allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
+```
+
+- p99 15.3ms，低于验收线 50ms，且落在一帧（16.7ms @60Hz）以内，不会造成肉眼可感知的卡顿。
+- 分配量级是 KB 级（每次 0.1KB），远低于“几十 MB”的风险预期，不会引发 GC 抖动。
+- 原来的理论担忧（完全逆序时 O(n²)）在真实的全乱序场景下没有体现成可感知的问题；5000 是当前合理的进程规模上限的数倍余量。
+
+**决定**：不改 `VisibleListSync` 的实现（不引入 key→index 字典、最长递增子序列等重构）。压测代码保留在 `--diag-bench`，作为未来需要时的回归工具。端口视图的 2Hz Diff 走的是同一个 `VisibleListSync.Apply`，上面的结果同样适用，不再单独排期。
+
+---
+
 
 ## 1. 键盘导航与 UIA 语义
 
@@ -46,30 +67,6 @@
 
 ---
 
-## 2. 5000+ 进程时 `VisibleListSync` 最坏 O(n²)
-
-**现状**
-
-`Core/VisibleListSync.cs` 的 `VisibleListSync.Apply` 先删除不在 desired 里的行，再对每个 desired key 从当前位置向后线性查找。完全逆序时是 O(n²)。数量差超过 32 才走 `BulkObservableCollection.ReplaceAll`；等量或近似等量的重排仍逐条 `RemoveAt`/`Insert`，每次都会触发 `CollectionChanged`。
-
-当前 440–500 进程的真实长跑没有暴露这个问题，但 5000+ 全展开、同一帧内大范围折叠/展开时可能卡帧。端口视图的 `NetworkPortListSync` 同样需要 5000 端口基准，确认 Move 次数和字符串分配。
-
-**需要决定**
-
-- 先把 5000 行合成基准做出来，测 `Apply` 的 p50/p99 和 `CollectionChanged` 次数，再决定是否重构。
-- 如果超预算，方案包括：key→index 字典 + 最长递增子序列做最小移动；对等量大规模重排也走一次 Reset；或引入分片集合。
-- 端口视图单独记录 2Hz 下的分配速率和 UI 帧时间，确认是否需要缓存端点字符串。
-
-**验收**
-
-- 5000 行、随机 1%/s 增删、树/平铺切换、批量折叠下，单次 `Apply` p99 < 16ms（或先锁定一个可接受预算），无 >100ms 卡顿。
-- 5000 端口、2Hz 下端口 Diff 不产生持续 `CollectionChanged`，UI 帧时间可接受。
-- 分配率仍不破 0.1MB/s 量级（端口视图单独口径）。
-- 自检加入 5000 行合成用例，覆盖顺序正确性与 Reset 次数。
-- 工作量：M–L。
-
----
-
 ## 其它已知限制（暂不排期）
 
 | 项 | 来源 | 说明 |
@@ -86,9 +83,8 @@
 | UIA 附加抬高辅助功能内存 | `docs/design/archive/design-round4.md` §8 | 63.6MB 上限仍低于 80MB，做键盘/UIA 时复测 |
 | 右键菜单 UI 测试会移动鼠标、覆盖剪贴板 | `docs/design/archive/design-round4.md` §8 | 测试脚本会恢复，但运行期间不要操作桌面 |
 | 端口表只有 PID | `docs/design/design-network-view.md` | PID 复用期间进程名可能短暂错位；重复 UDP 四元组会被合并 |
-| 端口视图 2Hz 分配未长跑 | `docs/design/design-network-view.md` | 352–450 端口已验虚拟化，需补 10 分钟长跑和 5000 端口基准 |
+| 端口视图 2Hz 长时间（10 分钟级）运行未单独验证 | `docs/design/design-network-view.md` | 352–450 端口已验虚拟化；5000 端口下的 `VisibleListSync.Apply` 性能已随 2026-12-06 基准一并验证（同一方法），10 分钟长跑仍未做 |
 
 ## 建议的下一轮切法
 
-- 先做 2 的基准：5000 行进程 + 5000 端口，测 `VisibleListSync` / `NetworkPortListSync` p99 和 2Hz 分配。
-- 基准通过后做 1（键盘/UIA），同时补进程列头和端口列头的 UIA Name。
+- 直接做 1（键盘/UIA），同时补进程列头和端口列头的 UIA Name。

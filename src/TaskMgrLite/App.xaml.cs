@@ -44,6 +44,7 @@ public partial class App : Application
         bool diagRound3 = HasFlag(e.Args, "--diag-round3");
         bool diagRound4 = HasFlag(e.Args, "--diag-round4");
         bool diagPerf = HasFlag(e.Args, "--diag-perf");
+        bool diagBench = HasFlag(e.Args, "--diag-bench");
         bool diagSearch = HasFlag(e.Args, "--diag-search");
         bool diagSearchRestore = HasFlag(e.Args, "--diag-search-restore");
         bool diagSearchEmpty = HasFlag(e.Args, "--diag-search-empty");
@@ -52,7 +53,7 @@ public partial class App : Application
             ?? (diagSearchEmpty ? SearchScrollDiagnostics.NoMatchTerm : "svchost");
 
         // 只在诊断/统计模式接管控制台，--probe-exit 静默跑，避免污染测量输出
-        Log.Initialize(attachConsole: stats || selftest || diagRound3 || diagRound4 || diagPerf ||
+        Log.Initialize(attachConsole: stats || selftest || diagRound3 || diagRound4 || diagPerf || diagBench ||
                                       diagSearch || diagSearchRestore || diagSearchEmpty);
 
         if (diagRound3)
@@ -68,6 +69,15 @@ public partial class App : Application
         {
             Log.WriteLine("[boot] diag-round4（不创建窗口）");
             int failed = Round4Diagnostics.Run();
+            Environment.ExitCode = failed;
+            Shutdown(failed);
+            return;
+        }
+
+        if (diagBench)
+        {
+            Log.WriteLine("[boot] diag-bench");
+            int failed = ListSyncBenchmark.Run();
             Environment.ExitCode = failed;
             Shutdown(failed);
             return;
