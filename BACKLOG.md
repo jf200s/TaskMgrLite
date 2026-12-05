@@ -12,8 +12,8 @@
 
 | # | 待办 | 来源 | 类型 | 建议顺序 |
 |---|---|---|---|---|
-| 1 | 键盘导航与 UIA 语义 | `docs/design/archive/design-round2.md` §11.4 | 可访问性 | 2 |
-| 2 | 5000+ 进程时 `VisibleListSync` 最坏 O(n²) | `docs/design/archive/design-round2.md` §11.3 | 性能重构 | 1（先压测） |
+| 1 | 键盘导航与 UIA 语义 | `docs/design/archive/design-round2.md` §11 第 4 条 | 可访问性 | 2 |
+| 2 | 5000+ 进程时 `VisibleListSync` 最坏 O(n²) | `docs/design/archive/design-round2.md` §11 第 3 条 | 性能重构 | 1（先压测） |
 
 建议顺序的理由：先给 5000 行/5000 端口做真实基准，确认 `VisibleListSync` 和 2Hz 端口 Diff 的 p99；键盘/UIA 独立、成本中等。
 
@@ -74,11 +74,11 @@
 
 | 项 | 来源 | 说明 |
 |---|---|---|
-| 树杀只覆盖点击时快照 | `docs/design/archive/design-round3.md` §6.3 / README | 点击后新出生的后代不在本轮计划内；可考虑“再次结束树”或二次确认 |
-| Toast 8 秒自动隐藏 | `docs/design/archive/design-round3.md` §6.4 | 失败详情需用户手动点开，不主动打断 |
-| 搜索是 150ms 防抖 + `View.Refresh()` | `docs/design/archive/design-round3.md` §6.5 | 每次刷新遍历当前行，500 行可接受；万级进程需要增量索引 |
+| 树杀只覆盖点击时快照 | `docs/design/archive/design-round3.md` §6 第 3 条 / README | 点击后新出生的后代不在本轮计划内；可考虑“再次结束树”或二次确认 |
+| Toast 8 秒自动隐藏 | `docs/design/archive/design-round3.md` §6 第 4 条 | 失败详情需用户手动点开，不主动打断 |
+| 搜索是 150ms 防抖 + `View.Refresh()` | `docs/design/archive/design-round3.md` §6 第 5 条 | 每次刷新遍历当前行，500 行可接受；万级进程需要增量索引 |
 | 专用工作集 61→70.8MB 漂移 | `docs/design/design-refactor.md` 已知剩余 | 125 秒内仍低于 80MB，需要更长时间观察是否收敛 |
-| 800ms 启动目标未达成 | `docs/design/design-refactor.md` / README | 当前中位 813ms，不为 13ms 做未经验证的裁剪 |
+| 800ms 启动目标未达成 | `docs/design/design-refactor.md` / README | 0.1.03 交流供电热启动中位 844.5ms（典型 800.5ms），不为几十毫秒做未经验证的裁剪 |
 | 强杀时可能丢日志尾部 | `docs/design/design-refactor.md` 已知剩余 | 正常关闭和致命异常会 `Flush` |
 | 发布包 137MB、无安装器、未签名 | README | 自包含运行时换冷启动；首次运行可能触发 SmartScreen |
 | PPL/系统进程即使提权也可能读不到、杀不掉 | README / `docs/design/archive/design-round4.md` | 属系统保护，不承诺绕过 |

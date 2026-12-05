@@ -11,7 +11,7 @@
 ## 硬核特性
 
 - **原生解析，不走 WMI / PerformanceCounter**：一次 `NtQuerySystemInformation(SystemProcessInformation)` 拿全量进程，unsafe 偏移直读，零分配解析。
-- **极速启动**：自包含 ReadyToRun 发布，不压缩单文件；0.1.x 本机 10 次实测中位 **813ms**。
+- **极速启动**：自包含 ReadyToRun 发布，不压缩单文件；0.1.03 交流供电热启动 10 次中位 **844.5ms**，剔除异常扫描后典型 **800.5ms**，见下文性能基线。
 - **极低分配**：1Hz 采集稳态 `[enum]` 分配多数为 0，进程视图 125 秒长跑统计均值 **0.14MB/s**；性能页激活时总体约 **0.20–0.24MB/s**，切走后回到 **0.08–0.09MB/s**，性能采集器本身稳态 **0 B/次**。
 - **300+ 进程可用**：树形结构在采集侧建 parent→children 索引，UI 侧 O(n) 展平为可见行，交给 ListView 虚拟化。
 - **不可变快照 + 原子交换**：采集线程只生产不可变数组，UI 无锁读取；UI 忙时覆盖式丢弃旧快照，不排队。
@@ -95,11 +95,12 @@ D:\path\to\TaskMgrLite.exe
 
 ## 性能基线（0.1.x 本机实测）
 
-Windows 11 / .NET 11.0.100，2026-11-22：
+Windows 11 / .NET 11.0.100。启动和长跑不是同一轮测量，版本与日期分别标注：
 
-- 启动 10 次：822 / 845 / 811 / 793 / 815 / 790 / 825 / 815 / 796 / 797ms，中位 **813ms**（min 790 / max 845）。
+- 启动（0.1.03 复测，2026-11-26，交流供电、电池 100%，热启动 10 次）：中位 **844.5ms**；10 次中有 4 次是 1s 以上的异常扫描（最高 3809ms），剔除后余下 6 次落在 776–858ms、中位 **800.5ms**。
   - 未达到 800ms 的内部目标；原锁定口径 <1500ms 通过。
-- 125 秒真实长跑（约 360–400 个进程，未选中详情）：
+  - 0.1.01 历史数据（2026-11-22）：822 / 845 / 811 / 793 / 815 / 790 / 825 / 815 / 796 / 797ms，中位 **813ms**（min 790 / max 845）。
+- 125 秒真实长跑（0.1.01，约 360–400 个进程，未选中详情）：
   - 专用工作集：min 47.9 / mean 62.3 / max **69.1MB**（<80MB）
   - 工作集 max 164.7MB；私有提交 max 101.8MB
   - GC：Gen0=2，Gen1=1，Gen2=0
@@ -108,7 +109,7 @@ Windows 11 / .NET 11.0.100，2026-11-22：
   - 统计分配：mean 0.14MB/s，max 1.63MB/s
   - `[enum]` 155 次：mean 0.4KB/次，max 62KB/次，min 0
 
-进程数比 Round 4 基线少（约 360–400 vs 440），内存数字不宜直接横向比较。这些数字是 0.1.01 发布包的实际采样结果，不把“日志前的 0KB”当作整轮零分配。Gen2=0、125 秒内未破 80MB，目前按无泄漏处理。
+进程数比 Round 4 基线少（约 360–400 vs 440），内存数字不宜直接横向比较。上面长跑的数字是 0.1.01 发布包的实际采样结果，不把“日志前的 0KB”当作整轮零分配。Gen2=0、125 秒内未破 80MB，目前按无泄漏处理。
 
 ## 架构一句话
 
@@ -149,6 +150,19 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 
 `release.ps1` 先做两道门禁：`-Version` 必须与 csproj 的 `<Version>` 一致（不传就直接用 csproj 的值，发布工作流正是靠这一点保证 tag == csproj），工作区有未提交改动则列出文件并中止（`-AllowDirty` 仅供本地实验）。然后清空 staging、重新 publish、跑 selftest 与 diag、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。`-SkipTests` 只用于本地快速迭代：zip 名带 `-untested` 后缀、`VERSION.txt` 也标注，不能当正式发布包。
 
+### 其它脚本
+
+`check.ps1 -Ui` 会调用 `test-tree-flat-selection.ps1` 和 `test-context-menu.ps1`；下面这些没有接进 `check.ps1`，按需单独运行：
+
+| 脚本 | 作用 | 需要桌面 | 产物 |
+|---|---|---|---|
+| `scripts/collect.ps1` | 一条命令跑完构建、N 次启动采样和一段 `--stats` 观测；`-SkipBuild` 跳过构建 | 是（会启动 GUI） | `artifacts\startup-results.csv`、`artifacts\last-startup.log`、`artifacts\stats.log`（已忽略） |
+| `scripts/measure-startup.ps1` | 进程创建到首帧的启动耗时，默认真实数据 10 次，`-Fake` 测 400 行假数据 | 是 | 仓库根目录 `startup-results.csv` 和 `last-startup.log`（均已忽略） |
+| `scripts/run-stats.ps1` | 前台跑 `--stats`，每 2 秒输出一行资源数字 | 是（会开窗口） | 只输出到控制台；日志在 `%TEMP%\TaskMgrLite\run.log` |
+| `scripts/test-network-view.ps1` | 网络端口视图的 UIA 回归：虚拟化、排序、搜索、切回进程 | 是（未锁屏的交互桌面） | 无文件产物，看退出码 |
+| `scripts/build-mcp.ps1` | 发布本地 ShellMcp 服务 | 否 | `tools\ShellMcp\out\`（已忽略），并打印 exe 路径 |
+| `tools/ShellMcp` | 最小 stdio MCP server，只暴露一个 `run` 工具，在指定根目录内执行 PowerShell | 否 | 无 |
+
 ## 开发规范
 
 文件规模硬上限和“存量只能变小”的基线规则见 [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md)。`scripts/check.ps1` 第一步和 CI 都会执行 `scripts/check-file-size.ps1`。
@@ -159,7 +173,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 - 二进制未签名，首次运行可能触发 Windows SmartScreen。
 - Mica/圆角只在 Windows 11 生效；Windows 10 自动回退纯暗色。
 - 受保护进程（PPL/系统进程）即使提权也可能无法读取路径或结束。
-- 800ms 启动目标未达成，当前 0.1.x 中位 813ms；不为了 13ms 引入复杂懒加载。
+- 800ms 启动目标未达成：0.1.03 交流供电热启动 10 次中位 844.5ms（剔除异常扫描后典型 800.5ms）；不为几十毫秒的差距引入复杂懒加载。
 - 树杀只覆盖点击时快照；点击后新出生的后代需要下一轮手动处理。
 - 列排序不是实时排序：内存/CPU 每秒变化后，需要重新点列头才会重排，平铺和树形都一样。树形下新出现的行（新进程、折叠或过滤后重新出现）按当前数值插入所在同级组，已有的行不动；列头箭头只表示当前排序条件。
 - 命令行是懒加载的，不支持排序；点击“命令行”列头会提示，列头本身也做了弱化处理。
