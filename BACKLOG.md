@@ -8,12 +8,13 @@
 - 端口从详情面板手动查询改为独立 2Hz 视图：2026-11-25 已完成。
 - 兄弟节点稳定顺序：2026-12-05 已完成（默认按名称、PID 稳定排序，树形与平铺共用 `SortState`，见 CHANGELOG）。
 - 5000+ 进程/端口下 `VisibleListSync` 性能基准：2026-12-06 已验证，无需重构（见下方“已验证项”）。
+- 键盘导航（Home/End、PageUp/PageDown、首字母 type-ahead）：2026-12-06 已完成，见 CHANGELOG。UIA 语义部分未完成，见下方 #1。
 
 ## 总览
 
 | # | 待办 | 来源 | 类型 | 建议顺序 |
 |---|---|---|---|---|
-| 1 | 键盘导航与 UIA 语义 | `docs/design/archive/design-round2.md` §11 第 4 条 | 可访问性 | 1 |
+| 1 | UIA 语义（AutomationPeer/Name/Level/ExpandCollapseState） | `docs/design/archive/design-round2.md` §11 第 4 条 | 可访问性 | 1 |
 
 ---
 
@@ -40,29 +41,28 @@ allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
 ---
 
 
-## 1. 键盘导航与 UIA 语义
+## 1. UIA 语义
 
-**现状**
+**现状（2026-12-06 更新）**
 
-扁平 ListView 只有默认上下键；树形已有 Left/Right 折叠/展开，但仍缺 Home/End、type-ahead 和完整的 UIA 层级语义。端口视图目前只做了列头点击排序，没有键盘排序入口。
+键盘导航已完成：Home/End、PageUp/PageDown、首字母 type-ahead 都已实现（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`、`Views/ProcessListKeyboardNavigation.cs`，见 CHANGELOG）。树形 Left/Right 折叠/展开此前已有。本条目范围收窄为仅剩的 UIA 层级语义——完整的 UIA 客户端语义仍未实现：进程行没有 `AutomationPeer`/`AutomationProperties`，UIA 客户端读不到 Name/Level/ExpandCollapseState；端口列头的自定义 `StackPanel` 的 UIA Name 仍为空。端口视图仍只有列头点击排序，没有键盘排序入口。
 
 **可选方案**
 
-- 补 Home/End、Enter/Space、字母跳转；端口视图补 Enter 查看详情或复制。
 - 为进程行补 `AutomationPeer` 或 `AutomationProperties`，让 UIA 能读到名称、层级和展开/折叠状态。
 - 端口列头的自定义 `StackPanel` 目前 UIA Name 为空，需要补可访问名称或改用可聚合的 Header 模板。
+- 端口视图补键盘排序入口（当前只有列头点击）。
 - 不要求引入 WPF TreeView，继续保持扁平列表与虚拟化。
 
 **注意事项**
 
-不要为每一行创建重量级 Peer。Round 4 实测“Mica + 选中详情 + UIA 已附加”上限是 63.6MB，做键盘/UIA 时需要复测。
+不要为每一行创建重量级 Peer。Round 4 实测“Mica + 选中详情 + UIA 已附加”上限是 63.6MB，做 UIA 时需要复测。
 
 **验收**
 
-- 纯键盘完成选择、展开/折叠、打开右键菜单。
 - UIA 客户端能读到 Name、Level、ExpandCollapseState。
 - 500 行 + UIA 附加仍低于 80MB。
-- `scripts/test-context-menu.ps1` 和 `scripts/test-network-view.ps1` 扩展出键盘/UIA 用例。
+- `scripts/test-context-menu.ps1` 和 `scripts/test-network-view.ps1` 扩展出 UIA 用例。
 - 工作量：M。
 
 ---
@@ -82,9 +82,9 @@ allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
 | Mica 90% 暗色罩层偏弱 | `docs/design/archive/design-round4.md` §8 | 调低 alpha 需重新做文字对比度验收 |
 | UIA 附加抬高辅助功能内存 | `docs/design/archive/design-round4.md` §8 | 63.6MB 上限仍低于 80MB，做键盘/UIA 时复测 |
 | 右键菜单 UI 测试会移动鼠标、覆盖剪贴板 | `docs/design/archive/design-round4.md` §8 | 测试脚本会恢复，但运行期间不要操作桌面 |
-| 端口表只有 PID | `docs/design/design-network-view.md` | PID 复用期间进程名可能短暂错位；重复 UDP 四元组会被合并 |
+| 端口表 owner 身份仍有残余错位窗口 | `docs/design/design-network-view.md`；2026-12-06 已缓解（`PortOwnerIdentity.Resolve`，见 CHANGELOG） | 已核验创建时间后才采用名字，大幅缩小了错位窗口；但核验依赖的是上一次 1Hz 进程快照缓存的创建时间，端口帧（2Hz）与进程快照之间仍有最多约 1 秒的时间差——若 PID 在这个窗口内被复用且新进程恰好通过了创建时间比对（理论上极小概率，两次创建时间精确相等），仍可能显示错的名字；查询失败或创建时间不一致时退回 Unknown，不会显示旧名字。重复 UDP 四元组仍会被合并。 |
 | 端口视图 2Hz 长时间（10 分钟级）运行未单独验证 | `docs/design/design-network-view.md` | 352–450 端口已验虚拟化；5000 端口下的 `VisibleListSync.Apply` 性能已随 2026-12-06 基准一并验证（同一方法），10 分钟长跑仍未做 |
 
 ## 建议的下一轮切法
 
-- 直接做 1（键盘/UIA），同时补进程列头和端口列头的 UIA Name。
+- 直接做 1（UIA 语义），同时补进程列头和端口列头的 UIA Name。
