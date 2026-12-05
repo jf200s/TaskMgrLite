@@ -61,19 +61,14 @@ if ($Ui) {
     & (Join-Path $PSScriptRoot 'test-network-view.ps1') -Exe $exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    # The search diagnostics open a real window, so they stay behind -Ui;
-    # --diag-search-empty is deliberately absent until it passes on its own.
-    Write-Host "`n== diag-search (scroll) ==" -ForegroundColor Cyan
-    $p = Start-Process -FilePath $exe -ArgumentList '--diag-search' -Wait -PassThru
-    $code = $p.ExitCode
-    Write-Host "diag-search exit=$code"
-    if ($code -ne 0) { exit $code }
-
-    Write-Host "`n== diag-search-restore ==" -ForegroundColor Cyan
-    $p = Start-Process -FilePath $exe -ArgumentList '--diag-search-restore' -Wait -PassThru
-    $code = $p.ExitCode
-    Write-Host "diag-search-restore exit=$code"
-    if ($code -ne 0) { exit $code }
+    # The search diagnostics open a real window, so they stay behind -Ui.
+    foreach ($searchDiag in @('--diag-search', '--diag-search-restore', '--diag-search-empty')) {
+        Write-Host "`n== $searchDiag ==" -ForegroundColor Cyan
+        $p = Start-Process -FilePath $exe -ArgumentList $searchDiag -Wait -PassThru
+        $code = $p.ExitCode
+        Write-Host "$searchDiag exit=$code"
+        if ($code -ne 0) { exit $code }
+    }
 }
 
 if ($StartupRuns -gt 0) {

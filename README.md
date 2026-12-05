@@ -155,14 +155,13 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 
 ### 其它脚本
 
-`check.ps1 -Ui` 会调用 `test-tree-flat-selection.ps1` 和 `test-context-menu.ps1`；下面这些没有接进 `check.ps1`，按需单独运行：
+`check.ps1 -Ui` 会调用 `test-tree-flat-selection.ps1`、`test-context-menu.ps1`、`test-network-view.ps1` 三个 UIA 脚本，以及 `--diag-search`、`--diag-search-restore`、`--diag-search-empty` 三个搜索滚动诊断；下面这些没有接进 `check.ps1`，按需单独运行：
 
 | 脚本 | 作用 | 需要桌面 | 产物 |
 |---|---|---|---|
 | `scripts/collect.ps1` | 一条命令跑完构建、N 次启动采样和一段 `--stats` 观测；`-SkipBuild` 跳过构建 | 是（会启动 GUI） | `artifacts\startup-results.csv`、`artifacts\last-startup.log`、`artifacts\stats.log`（已忽略） |
 | `scripts/measure-startup.ps1` | 进程创建到首帧的启动耗时，默认真实数据 10 次，`-Fake` 测 400 行假数据 | 是 | 仓库根目录 `startup-results.csv` 和 `last-startup.log`（均已忽略） |
 | `scripts/run-stats.ps1` | 前台跑 `--stats`，每 2 秒输出一行资源数字 | 是（会开窗口） | 只输出到控制台；日志在 `%TEMP%\TaskMgrLite\run.log` |
-| `scripts/test-network-view.ps1` | 网络端口视图的 UIA 回归：虚拟化、排序、搜索、切回进程 | 是（未锁屏的交互桌面） | 无文件产物，看退出码 |
 | `scripts/build-mcp.ps1` | 发布本地 ShellMcp 服务 | 否 | `tools\ShellMcp\out\`（已忽略），并打印 exe 路径 |
 | `tools/ShellMcp` | 最小 stdio MCP server，只暴露一个 `run` 工具，在指定根目录内执行 PowerShell | 否 | 无 |
 

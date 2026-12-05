@@ -39,7 +39,7 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "selftest failed with exit code $($p.ExitCode)" }
 
-      # 原生布局、首帧契约、稳态 0 分配、SMBIOS/DXGI 降级
+      # 原生布局、首帧契约、稳态 0 分配、SMBIOS/DXCore 降级
       - name: Perf contract
         shell: pwsh
         run: |
