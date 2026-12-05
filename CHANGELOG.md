@@ -31,6 +31,14 @@
 - 清理：删除无引用的公共成员；修正与代码不符的过期注释（DXGI→DXCore、性能页刷新节流、P/Invoke 归属说明）；端口表的原生声明归到 `Interop/PortNative.cs`。
 - 文档：`docs/perf-api-selection.md` 标注 GPU 结论已被 0.1.05 的 DXCore 实现取代；README 的启动数据统一到 0.1.03 口径并保留 0.1.01 历史值，补充其余脚本说明；`traces/`、`startup-results.csv` 进 `.gitignore`。
 
+### 验证
+
+- Release 构建 0 warning / 0 error（`TreatWarningsAsErrors` 已开启）；`check-file-size` 105 个文件 0 失败 0 提示。
+- `--selftest`：107 passed, 0 failed；`--diag-perf` / `--diag-round3` / `--diag-round4`：exit 0。
+- `check.ps1 -Ui -StartupRuns 3`：UIA 的树形/平铺选中、右键菜单 4 项、网络端口视图通过；三个搜索滚动诊断 exit 0；启动 3 次 816 / 834 / 828ms。
+- `release.ps1 -Version 0.1.05 -Ui`：publish、自检、三个 diag、三个 UIA 脚本、三个搜索诊断全部通过；打包 261 个文件（zip 60.1MB），包内无 PDB / XML / 日志。
+- 未验证：UAC 提权重启流程（`ElevationHelper` 改为由界面层负责退出当前实例）无法自动化，需要手动点一次确认；两个 GitHub 工作流只做了语法检查，没有真实触发。
+
 ## [0.1.05] - 2026-11-27
 
 ### 变更
