@@ -67,6 +67,9 @@ D:\path\to\TaskMgrLite.exe
 | `--diag-round3` | 真实内核路径诊断：读命令行、PID 复用保护、单杀/受控进程树杀 |
 | `--diag-round4` | 真实路径/用户名读取、Explorer 参数校验、手动刷新唤醒 |
 | `--diag-perf` | 原生结构布局、首/次帧契约、稳态零分配、SMBIOS/DXCore 降级检查 |
+| `--diag-search` | 真实窗口回归：虚拟化列表滚到底再搜索，断言首项重新可见、计数为过滤后的值 |
+| `--diag-search-restore` | 真实窗口回归：以保存的搜索词启动，断言第一屏就有可见结果 |
+| `--diag-search-empty` | 真实窗口回归：搜索 `--diag-term=` 指定的无匹配词，断言 0 行且显示空结果状态 |
 | `--probe-exit` | 启动 3 秒后自动退出，用于启动测量 |
 
 示例：
@@ -137,7 +140,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 # 自检 + diag + 启动测量
 .\scripts\check.ps1 -StartupRuns 10
 
-# 加上树形/平铺选中与右键菜单 UI 自动化
+# 加上树形/平铺选中、右键菜单、网络端口视图与搜索滚动 UI 自动化
 .\scripts\check.ps1 -Ui -StartupRuns 3
 
 # 干净发布包：dist\TaskMgrLite-win-x64\ + zip + SHA256
