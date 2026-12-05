@@ -19,12 +19,7 @@
 
 ## 存量棘轮
 
-当前超标文件登记在 `tools/file-size-baseline.txt`：
-
-```text
-src/TaskMgrLite/ViewModels/MainViewModel.cs=949
-src/TaskMgrLite/Core/SelfTest.Tree.cs=831
-```
+当前超标文件和各自的允许行数以 `tools/file-size-baseline.txt` 为唯一来源，本文不再抄录基线数字。
 
 规则：
 
