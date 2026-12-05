@@ -25,6 +25,7 @@ public static class PerfDiagnostics
         Check("native layout", NativeLayout);
         Check("collector first/second frame", CollectorContract);
         Check("steady zero allocation", SteadyAllocation);
+        Check("disk counters monotonic", DiskCountersMonotonic);
         Check("dxcore gpu utilization", DxCoreSmoke);
         Check("optional hardware smoke", HardwareSmoke);
 
@@ -135,6 +136,35 @@ public static class PerfDiagnostics
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         if (allocated != 0)
             throw new Exception($"steady state allocated {allocated} bytes");
+    }
+
+    /// <summary>
+    /// 真机冒烟：SystemDiskReader 偏移哨兵的端到端确认。首帧没有基线必须
+    /// 无效；第二帧在健康系统上必须有效，且落在值域哨兵允许的范围内。
+    /// 不对具体吞吐数字做断言——只确认校验链路本身没有被绕过。
+    /// </summary>
+    private static void DiskCountersMonotonic()
+    {
+        using var disk = new SystemDiskReader();
+
+        bool first = disk.TrySample(Stopwatch.GetTimestamp(), out _, out _);
+        if (first)
+            throw new Exception("first disk sample should not be valid (no baseline yet)");
+
+        Thread.Sleep(120);
+
+        bool second = disk.TrySample(Stopwatch.GetTimestamp(), out double read, out double write);
+        if (!second)
+            throw new Exception("second disk sample should be valid on a healthy system");
+
+        if (read < 0 || write < 0)
+            throw new Exception($"disk rate went negative: read={read} write={write}");
+
+        if (!SystemDiskReader.IsPlausibleRate(read) || !SystemDiskReader.IsPlausibleRate(write))
+            throw new Exception($"disk rate exceeded the plausibility ceiling: read={read} write={write}");
+
+        Log.WriteLine(
+            $"[diag-perf] disk read={read / (1024.0 * 1024):F2}MB/s write={write / (1024.0 * 1024):F2}MB/s");
     }
 
     private static void HardwareSmoke()

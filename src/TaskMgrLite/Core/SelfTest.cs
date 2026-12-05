@@ -136,6 +136,8 @@ public static partial class SelfTest
         Check("tree visibility prunes leaf collapse", TreeVisibilityPrunesLeafCollapse);
         Check("tree visibility keeps collapse while filtering", TreeVisibilityKeepsCollapseWhileFiltering);
         Check("status text counts and sort suffix", StatusTextCountsAndSort);
+        Check("disk reader rejects short return length", DiskReaderRejectsShortReturnLength);
+        Check("disk reader rejects implausible rate", DiskReaderRejectsImplausibleRate);
 
         Log.WriteLine($"[test] {_passed} passed, {_failed} failed");
         return _failed;
