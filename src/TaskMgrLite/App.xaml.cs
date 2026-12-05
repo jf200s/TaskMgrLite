@@ -47,7 +47,9 @@ public partial class App : Application
         bool diagSearch = HasFlag(e.Args, "--diag-search");
         bool diagSearchRestore = HasFlag(e.Args, "--diag-search-restore");
         bool diagSearchEmpty = HasFlag(e.Args, "--diag-search-empty");
-        string diagTerm = GetOptionValue(e.Args, "--diag-term=") ?? "svchost";
+        // empty 模式断言 0 行：没显式传 --diag-term= 时，默认词必须保证无匹配，不能沿用 svchost。
+        string diagTerm = GetOptionValue(e.Args, "--diag-term=")
+            ?? (diagSearchEmpty ? SearchScrollDiagnostics.NoMatchTerm : "svchost");
 
         // 只在诊断/统计模式接管控制台，--probe-exit 静默跑，避免污染测量输出
         Log.Initialize(attachConsole: stats || selftest || diagRound3 || diagRound4 || diagPerf ||

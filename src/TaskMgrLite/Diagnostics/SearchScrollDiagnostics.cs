@@ -13,11 +13,16 @@ namespace TaskMgrLite.Diagnostics;
 /// </summary>
 public static class SearchScrollDiagnostics
 {
+    /// <summary>保证匹配不到任何进程的搜索词：进程名里不会出现，带非数字字符也不会撞上 PID。</summary>
+    internal const string NoMatchTerm = "__taskmgr_no_such_process__";
+
     public static async void Run(MainWindow window, MainViewModel vm, bool restoreFirstScreen, bool expectEmpty, string term)
     {
         int failed = 1;
         string reason = "unknown";
-        term = string.IsNullOrWhiteSpace(term) ? "svchost" : term;
+
+        // empty 模式要断言 0 行，兜底词必须是无匹配词；用 svchost 会断言 84 行等于 0 行。
+        term = string.IsNullOrWhiteSpace(term) ? (expectEmpty ? NoMatchTerm : "svchost") : term;
 
         try
         {
