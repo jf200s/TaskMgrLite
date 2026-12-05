@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 折叠时的选中迁移判断。展平结果是前序：祖先之后、深度仍大于祖先的连续行

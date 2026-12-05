@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 树的可见性状态：折叠集合、当前有子节点的父集合，以及由扁平化得到的可见行序列。

@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 视图层纯逻辑（TreeVisibility）的用例：树/平铺重建、叶子剪枝、搜索期间的折叠保留。

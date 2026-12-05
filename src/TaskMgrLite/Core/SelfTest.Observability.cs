@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 可观测性相关的纯逻辑：枚举失败日志节流、端口表状态聚合。

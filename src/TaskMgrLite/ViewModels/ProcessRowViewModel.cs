@@ -1,4 +1,4 @@
-﻿using TaskMgrLite.Core;
+using TaskMgrLite.Core;
 
 namespace TaskMgrLite.ViewModels;
 

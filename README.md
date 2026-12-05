@@ -1,4 +1,4 @@
-﻿# TaskMgrLite
+# TaskMgrLite
 
 [![CI](https://github.com/jf200s/TaskMgrLite/actions/workflows/ci.yml/badge.svg)](https://github.com/jf200s/TaskMgrLite/actions/workflows/ci.yml)
 

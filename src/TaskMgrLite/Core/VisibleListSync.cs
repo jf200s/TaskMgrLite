@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 把“想要的可见序列”同步到实际集合上，只做必要的插入/移动/删除。

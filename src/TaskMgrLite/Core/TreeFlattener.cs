@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>扁平化输入：一个节点只需要 identity 和父 PID。</summary>
 public readonly record struct NodeRef(ProcKey Key, uint ParentPid);

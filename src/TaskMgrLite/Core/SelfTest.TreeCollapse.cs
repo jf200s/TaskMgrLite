@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 折叠状态：折叠后子树的可见性、子进程出生/退出、剪枝与显式展开。

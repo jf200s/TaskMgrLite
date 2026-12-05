@@ -1,4 +1,4 @@
-﻿# Changelog
+# Changelog
 
 ## [Unreleased]
 
@@ -31,6 +31,7 @@
 - 清理：删除无引用的公共成员；修正与代码不符的过期注释（DXGI→DXCore、性能页刷新节流、P/Invoke 归属说明）；端口表的原生声明归到 `Interop/PortNative.cs`。
 - 文档：`docs/perf-api-selection.md` 标注 GPU 结论已被 0.1.05 的 DXCore 实现取代；README 的启动数据统一到 0.1.03 口径并保留 0.1.01 历史值，补充其余脚本说明；`traces/`、`startup-results.csv` 进 `.gitignore`。
 - 规范：`docs/CODE_STANDARDS.md` 补充精简规则（强关联的小类型可同文件、不为压行数牺牲可读性、不留没有调用方的公共成员、同一事实单一来源）和 300 / 500 行两个评审检查点，README 不再手写自检条数；新增 `docs/COMMIT_CONVENTION.md`（正文写为什么、怎么做、影响，页脚用 `Test:` 等固定键记录验证，修复与复现它的自检同一提交，类型增加 `perf`、`build`、`ci`，补分支与合入规则）；PR 模板要求说明修改后超过 500 行的文件、基线提交与合入方式。
+- 编码：源文件统一为不带 BOM 的 UTF-8（以 `.editorconfig` 为准），此前 40 个文件混用；只删掉文件开头的 BOM 字节，没有行为变化。
 
 ### 验证
 

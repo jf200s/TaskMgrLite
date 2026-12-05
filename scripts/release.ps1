@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 # Clean, self-contained ReadyToRun release package.
 # ASCII-only on purpose.
 param(
