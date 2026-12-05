@@ -2,6 +2,8 @@
 
 <!-- 说明改了什么、为什么改。 -->
 
+- [ ] 修改后超过 500 行的手写源文件，已在上面写明原因和后续拆分条件（没有则忽略）
+
 ## 验证
 
 - [ ] `dotnet build src/TaskMgrLite/TaskMgrLite.csproj -c Release`：0 warning / 0 error

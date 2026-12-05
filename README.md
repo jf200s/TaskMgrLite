@@ -25,7 +25,7 @@
 - **树形键盘**：Left 折叠、Right 展开，不引入 TreeView。
 - **提权状态恢复**：提权重启前保存搜索词、折叠集合、视图模式和列排序，新进程恢复。
 - **Windows 11 外观**：DWM 圆角 + Mica（90% 暗色罩层），失败自动回退纯暗色；交替行背景提升长列表可读性。
-- **无依赖自检**：`--selftest` 覆盖树、折叠、同级排序与搜索过滤、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离等 **107 个用例**。
+- **无依赖自检**：`--selftest` 覆盖树、折叠、同级排序与搜索过滤、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离；用例清单见 `src/TaskMgrLite/Core/SelfTest.cs` 的注册列表。
 
 ## 性能视图预览
 
@@ -167,7 +167,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 
 ## 开发规范
 
-文件规模硬上限和“存量只能变小”的基线规则见 [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md)。`scripts/check.ps1` 第一步和 CI 都会执行 `scripts/check-file-size.ps1`。
+文件规模硬上限和“存量只能变小”的基线规则见 [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md)。`scripts/check.ps1` 第一步和 CI 都会执行 `scripts/check-file-size.ps1`。提交信息的格式和类型见 [docs/COMMIT_CONVENTION.md](docs/COMMIT_CONVENTION.md)。
 
 ## 已知限制
 
