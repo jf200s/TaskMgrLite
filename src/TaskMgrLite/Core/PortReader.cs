@@ -1,5 +1,6 @@
 using System.Net;
 using System.Runtime.InteropServices;
+using TaskMgrLite.Interop;
 
 namespace TaskMgrLite.Core;
 
@@ -11,42 +12,9 @@ namespace TaskMgrLite.Core;
 /// </summary>
 public static class PortReader
 {
-    private const int AfInet = 2;
-    private const int AfInet6 = 23;
-
     private const uint NoError = 0;
-    private const uint ErrorAccessDenied = 5;
-    private const uint ErrorInsufficientBuffer = 122;
-
-    private const int TcpTableOwnerPidAll = 5;
-    private const int UdpTableOwnerPid = 1;
-
-    // MIB_TCPROW_OWNER_PID / MIB_TCP6ROW_OWNER_PID
-    private const int Tcp4RowSize = 24;
-    private const int Tcp6RowSize = 56;
-    // MIB_UDPROW_OWNER_PID / MIB_UDP6ROW_OWNER_PID
-    private const int Udp4RowSize = 12;
-    private const int Udp6RowSize = 28;
 
     private const int MaxTableBytes = 64 * 1024 * 1024;
-
-    [DllImport("iphlpapi.dll", SetLastError = true)]
-    private static extern uint GetExtendedTcpTable(
-        IntPtr pTcpTable,
-        ref int pdwSize,
-        [MarshalAs(UnmanagedType.Bool)] bool bOrder,
-        int ulAf,
-        int tableClass,
-        uint reserved);
-
-    [DllImport("iphlpapi.dll", SetLastError = true)]
-    private static extern uint GetExtendedUdpTable(
-        IntPtr pUdpTable,
-        ref int pdwSize,
-        [MarshalAs(UnmanagedType.Bool)] bool bOrder,
-        int ulAf,
-        int tableClass,
-        uint reserved);
 
     /// <summary>
     /// 读取全系统所有 TCP/UDP IPv4/IPv6 端口。
@@ -61,10 +29,10 @@ public static class PortReader
         bool denied = false;
         bool error = false;
 
-        ReadOne(tcp: true, AfInet, entries, ref denied, ref error);
-        ReadOne(tcp: true, AfInet6, entries, ref denied, ref error);
-        ReadOne(tcp: false, AfInet, entries, ref denied, ref error);
-        ReadOne(tcp: false, AfInet6, entries, ref denied, ref error);
+        ReadOne(tcp: true, PortNative.AfInet, entries, ref denied, ref error);
+        ReadOne(tcp: true, PortNative.AfInet6, entries, ref denied, ref error);
+        ReadOne(tcp: false, PortNative.AfInet, entries, ref denied, ref error);
+        ReadOne(tcp: false, PortNative.AfInet6, entries, ref denied, ref error);
 
         // 稳定顺序：Diff 只关心协议/端点/PID，排序键也保持一致。
         entries.Sort(static (a, b) =>
@@ -82,15 +50,23 @@ public static class PortReader
         });
 
         PortEntry[] result = entries.ToArray();
-        PortQueryStatus status = result.Length > 0
-            ? (denied || error ? PortQueryStatus.Partial : PortQueryStatus.Ok)
-            : denied
-                ? PortQueryStatus.AccessDenied
-                : error
-                    ? PortQueryStatus.Error
-                    : PortQueryStatus.NoData;
+        PortQueryStatus status = ResolveStatus(result.Length, denied, error);
 
-        return new PortQueryResult(result, status, status.ToString());
+        return new PortQueryResult(result, status);
+    }
+
+    /// <summary>
+    /// 聚合四张表的结果。零行时 Error 优先于 AccessDenied：只要有一张表真的读失败，
+    /// 就不能把整个视图说成“无权限”，否则真正的错误会被盖掉。
+    /// 抽成纯函数便于自检。
+    /// </summary>
+    internal static PortQueryStatus ResolveStatus(int count, bool denied, bool error)
+    {
+        if (count > 0)
+            return denied || error ? PortQueryStatus.Partial : PortQueryStatus.Ok;
+
+        if (error) return PortQueryStatus.Error;
+        return denied ? PortQueryStatus.AccessDenied : PortQueryStatus.NoData;
     }
 
     private static void ReadOne(
@@ -100,6 +76,8 @@ public static class PortReader
         ref bool denied,
         ref bool error)
     {
+        string label = TableLabel(tcp, family);
+
         try
         {
             TableResult table = ReadTable(tcp, family);
@@ -107,30 +85,44 @@ public static class PortReader
                 output.AddRange(table.Entries);
 
             if (table.Status == PortQueryStatus.AccessDenied)
+            {
                 denied = true;
+                Log.WriteLine($"[port] {label} 读取被拒绝 win32={table.ErrorCode}");
+            }
             else if (table.Status == PortQueryStatus.Error)
+            {
                 error = true;
+
+                // Win32 错误码是查原因的关键；没有错误码的失败（大小/布局异常）带原因。
+                Log.WriteLine(table.ErrorCode != NoError
+                    ? $"[port] {label} 读取失败 win32={table.ErrorCode}"
+                    : $"[port] {label} 读取失败 {table.Reason}");
+            }
         }
-        catch
+        catch (Exception ex)
         {
             // 网络表属于不可信非托管数据；单张表失败不影响其它表。
             error = true;
+            Log.WriteLine($"[port] {label} 解析异常 {ex.GetType().Name}: {ex.Message}");
         }
     }
+
+    private static string TableLabel(bool tcp, int family) =>
+        (tcp ? "TCP" : "UDP") + (family == PortNative.AfInet6 ? "6" : "4");
 
     private static TableResult ReadTable(bool tcp, int family)
     {
         int size = 0;
         uint code = Call(tcp, IntPtr.Zero, ref size, family);
 
-        if (code != NoError && code != ErrorInsufficientBuffer)
+        if (code != NoError && code != NativeMethods.ERROR_INSUFFICIENT_BUFFER)
             return FromError(code);
 
         if (size <= 0)
             return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.NoData);
 
         if (size > MaxTableBytes)
-            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "表大小超过上限");
 
         for (int attempt = 0; attempt < 3; attempt++)
         {
@@ -140,12 +132,12 @@ public static class PortReader
                 int actual = size;
                 code = Call(tcp, buffer, ref actual, family);
 
-                if (code == ErrorInsufficientBuffer)
+                if (code == NativeMethods.ERROR_INSUFFICIENT_BUFFER)
                 {
                     // 表在两次调用之间增长：释放后按新大小重试。
                     size = actual;
                     if (size <= 0 || size > MaxTableBytes)
-                        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+                        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "重试后表大小异常");
                     continue;
                 }
 
@@ -161,22 +153,22 @@ public static class PortReader
             }
         }
 
-        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "重试次数用尽");
     }
 
     private static uint Call(bool tcp, IntPtr table, ref int size, int family)
     {
         return tcp
-            ? GetExtendedTcpTable(table, ref size, false, family, TcpTableOwnerPidAll, 0)
-            : GetExtendedUdpTable(table, ref size, false, family, UdpTableOwnerPid, 0);
+            ? PortNative.GetExtendedTcpTable(table, ref size, false, family, PortNative.TcpTableOwnerPidAll, 0)
+            : PortNative.GetExtendedUdpTable(table, ref size, false, family, PortNative.UdpTableOwnerPid, 0);
     }
 
     private static TableResult FromError(uint code)
     {
-        PortQueryStatus status = code == ErrorAccessDenied
+        PortQueryStatus status = code == NativeMethods.ERROR_ACCESS_DENIED
             ? PortQueryStatus.AccessDenied
             : PortQueryStatus.Error;
-        return new TableResult(Array.Empty<PortEntry>(), status);
+        return new TableResult(Array.Empty<PortEntry>(), status, code);
     }
 
     private static TableResult Parse(
@@ -186,17 +178,17 @@ public static class PortReader
         int family)
     {
         if (size < 4)
-            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "缓冲区过小");
 
         uint count = (uint)Marshal.ReadInt32(buffer, 0);
-        bool ipv6 = family == AfInet6;
+        bool ipv6 = family == PortNative.AfInet6;
         int rowSize = tcp
-            ? (ipv6 ? Tcp6RowSize : Tcp4RowSize)
-            : (ipv6 ? Udp6RowSize : Udp4RowSize);
+            ? (ipv6 ? PortNative.Tcp6RowSize : PortNative.Tcp4RowSize)
+            : (ipv6 ? PortNative.Udp6RowSize : PortNative.Udp4RowSize);
 
         int maxRows = (size - 4) / rowSize;
         if (count > (uint)maxRows)
-            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "行数超出缓冲区");
 
         // 全表模式下条目可能上千，先按表大小估个容量，减少 List 扩容。
         int capacity = (int)Math.Min((long)count, 8192L);
@@ -206,7 +198,7 @@ public static class PortReader
         {
             int offset = 4 + (int)i * rowSize;
             if (offset < 4 || offset + rowSize > size)
-                return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+                return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "行越界");
 
             uint ownerPid = ReadOwnerPid(buffer, offset, tcp, ipv6);
 
@@ -335,5 +327,13 @@ public static class PortReader
         _ => state.ToString()
     };
 
-    private readonly record struct TableResult(PortEntry[] Entries, PortQueryStatus Status);
+    /// <summary>
+    /// 单张表的读取结果。ErrorCode 是 Win32 返回码，Reason 用于没有错误码的内部失败，
+    /// 两者都只为日志服务。
+    /// </summary>
+    private readonly record struct TableResult(
+        PortEntry[] Entries,
+        PortQueryStatus Status,
+        uint ErrorCode = 0,
+        string? Reason = null);
 }
