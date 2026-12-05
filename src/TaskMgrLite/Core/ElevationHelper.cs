@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Principal;
 using System.Text;
 
 namespace TaskMgrLite.Core;
@@ -67,6 +68,26 @@ public static class ElevationHelper
             Log.WriteLine($"[elevate] restart failed pid={Environment.ProcessId} " +
                           $"type={ex.GetType().Name} msg={ex.Message}");
             UiStateStore.TryDelete(statePath);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 当前进程令牌是否已经处于管理员提升状态。调用方据此判断“提权重启”是否还有意义：
+    /// 已提升后再遇到拒绝访问，通常是 PPL/系统保护，重启不会改变结果。
+    /// </summary>
+    public static bool IsCurrentProcessElevated()
+    {
+        try
+        {
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            var principal = new WindowsPrincipal(identity);
+            return principal.IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch (Exception ex)
+        {
+            Log.WriteLine($"[elevate] IsCurrentProcessElevated failed " +
+                          $"type={ex.GetType().Name} msg={ex.Message}");
             return false;
         }
     }

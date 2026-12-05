@@ -343,11 +343,16 @@ public partial class MainWindow : Window
         _lastKillReport = report;
         _lastKillLabel = label;
 
-        ToastText.Text = report.BuildSummary(label);
+        // 已经是管理员权限时再提权重启不会改变结果（PPL/系统保护的拒绝访问与普通权限
+        // 不足是同一个 Win32 错误码），不弹按钮，避免无效重启循环。
+        bool offerElevate = report.HasAccessDenied && !ElevationHelper.IsCurrentProcessElevated();
+
+        ToastText.Text = report.BuildSummary(label) +
+            (report.HasAccessDenied && !offerElevate ? "（已是管理员权限，可能是系统保护进程）" : "");
         ToastDetailsButton.Visibility = report.HasFailures ? Visibility.Visible : Visibility.Collapsed;
-        ToastElevateButton.Visibility = report.HasAccessDenied ? Visibility.Visible : Visibility.Collapsed;
+        ToastElevateButton.Visibility = offerElevate ? Visibility.Visible : Visibility.Collapsed;
         ToastActions.Visibility =
-            report.HasFailures || report.HasAccessDenied ? Visibility.Visible : Visibility.Collapsed;
+            report.HasFailures || offerElevate ? Visibility.Visible : Visibility.Collapsed;
 
         Toast.Visibility = Visibility.Visible;
         _toastTimer.Stop();
