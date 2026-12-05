@@ -50,7 +50,7 @@
 
 **现状**
 
-`Core/TreeModel.cs` 的 `VisibleListSync.Apply` 先删除不在 desired 里的行，再对每个 desired key 从当前位置向后线性查找。完全逆序时是 O(n²)。数量差超过 32 才走 `BulkObservableCollection.ReplaceAll`；等量或近似等量的重排仍逐条 `RemoveAt`/`Insert`，每次都会触发 `CollectionChanged`。
+`Core/VisibleListSync.cs` 的 `VisibleListSync.Apply` 先删除不在 desired 里的行，再对每个 desired key 从当前位置向后线性查找。完全逆序时是 O(n²)。数量差超过 32 才走 `BulkObservableCollection.ReplaceAll`；等量或近似等量的重排仍逐条 `RemoveAt`/`Insert`，每次都会触发 `CollectionChanged`。
 
 当前 440–500 进程的真实长跑没有暴露这个问题，但 5000+ 全展开、同一帧内大范围折叠/展开时可能卡帧。端口视图的 `NetworkPortListSync` 同样需要 5000 端口基准，确认 Move 次数和字符串分配。
 
