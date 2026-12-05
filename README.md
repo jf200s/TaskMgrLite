@@ -140,10 +140,14 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 .\scripts\check.ps1 -Ui -StartupRuns 3
 
 # 干净发布包：dist\TaskMgrLite-win-x64\ + zip + SHA256
-.\scripts\release.ps1 -Version 0.1.01 -Ui
+# 版本默认取 csproj 的 <Version>；必须在干净提交上运行，可选跑 UI 回归
+.\scripts\release.ps1 -Ui
+
+# 本地快速迭代：跳过 selftest/diag/UI，产物名带 -untested；-AllowDirty 放行未提交改动
+.\scripts\release.ps1 -SkipTests -AllowDirty
 ```
 
-`release.ps1` 会清空 staging、重新 publish、跑 selftest 与 diag、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。
+`release.ps1` 先做两道门禁：`-Version` 必须与 csproj 的 `<Version>` 一致（不传就直接用 csproj 的值，发布工作流正是靠这一点保证 tag == csproj），工作区有未提交改动则列出文件并中止（`-AllowDirty` 仅供本地实验）。然后清空 staging、重新 publish、跑 selftest 与 diag、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。`-SkipTests` 只用于本地快速迭代：zip 名带 `-untested` 后缀、`VERSION.txt` 也标注，不能当正式发布包。
 
 ## 开发规范
 
