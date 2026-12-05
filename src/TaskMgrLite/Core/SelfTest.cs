@@ -122,6 +122,13 @@ public static partial class SelfTest
         Check("enum failure log is throttled", EnumFailureLogThrottle);
         Check("port status prefers error over denied", PortStatusAggregation);
         Check("port table log only on change", PortTableLogOnlyOnChange);
+        Check("row table applies snapshot and reuses rows", RowTableAppliesSnapshot);
+        Check("row table treats pid reuse as a new row", RowTableTreatsPidReuseAsNewRow);
+        Check("row table loads items and maps pids", RowTableLoadsItemsAndMapsPids);
+        Check("tree visibility rebuilds tree and flat", TreeVisibilityRebuildsTreeAndFlat);
+        Check("tree visibility prunes leaf collapse", TreeVisibilityPrunesLeafCollapse);
+        Check("tree visibility keeps collapse while filtering", TreeVisibilityKeepsCollapseWhileFiltering);
+        Check("status text counts and sort suffix", StatusTextCountsAndSort);
 
         Log.WriteLine($"[test] {_passed} passed, {_failed} failed");
         return _failed;
