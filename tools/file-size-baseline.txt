@@ -2,4 +2,3 @@
 # Format: relative/path=current max lines
 # These files may only shrink. Remove an entry once it is under the hard limit.
 src/TaskMgrLite/ViewModels/MainViewModel.cs=949
-src/TaskMgrLite/Core/SelfTest.Tree.cs=831
