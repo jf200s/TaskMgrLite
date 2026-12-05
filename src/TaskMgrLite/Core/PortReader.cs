@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using TaskMgrLite.Interop;
 
@@ -15,6 +16,11 @@ public static class PortReader
     private const uint NoError = 0;
 
     private const int MaxTableBytes = 64 * 1024 * 1024;
+
+    // 端口视图按 2Hz 轮询。每张表的日志只在失败签名变化时写一条，
+    // 否则某张表持续被拒绝/出错会把 run.log 刷满（它还会镜像到程序目录）。
+    // 轮询是串行的，状态只在这里，不引入锁。
+    private static readonly PortTableFailureLog TableLog = new();
 
     /// <summary>
     /// 读取全系统所有 TCP/UDP IPv4/IPv6 端口。
@@ -76,6 +82,7 @@ public static class PortReader
         ref bool denied,
         ref bool error)
     {
+        int index = TableIndex(tcp, family);
         string label = TableLabel(tcp, family);
 
         try
@@ -85,30 +92,48 @@ public static class PortReader
                 output.AddRange(table.Entries);
 
             if (table.Status == PortQueryStatus.AccessDenied)
-            {
                 denied = true;
-                Log.WriteLine($"[port] {label} 读取被拒绝 win32={table.ErrorCode}");
-            }
             else if (table.Status == PortQueryStatus.Error)
-            {
                 error = true;
 
-                // Win32 错误码是查原因的关键；没有错误码的失败（大小/布局异常）带原因。
-                Log.WriteLine(table.ErrorCode != NoError
-                    ? $"[port] {label} 读取失败 win32={table.ErrorCode}"
-                    : $"[port] {label} 读取失败 {table.Reason}");
-            }
+            PortLogAction action = TableLog.Observe(index, table.Signature);
+            if (action == PortLogAction.Failure)
+                Log.WriteLine($"[port] {label} {FailureText(table.Failure, table.ErrorCode)}");
+            else if (action == PortLogAction.Recovery)
+                Log.WriteLine($"[port] {label} 读取恢复");
         }
         catch (Exception ex)
         {
             // 网络表属于不可信非托管数据；单张表失败不影响其它表。
             error = true;
-            Log.WriteLine($"[port] {label} 解析异常 {ex.GetType().Name}: {ex.Message}");
+
+            // 异常没有 Win32 错误码，用异常类型身份做签名：同一种异常只记一次。
+            long signature = TableFailureSignature.Of(
+                TableFailure.Exception, (uint)RuntimeHelpers.GetHashCode(ex.GetType()));
+            if (TableLog.Observe(index, signature) == PortLogAction.Failure)
+                Log.WriteLine($"[port] {label} 解析异常 {ex.GetType().Name}: {ex.Message}");
         }
     }
 
     private static string TableLabel(bool tcp, int family) =>
         (tcp ? "TCP" : "UDP") + (family == PortNative.AfInet6 ? "6" : "4");
+
+    /// <summary>四张表在日志状态里的槽位：TCP4/TCP6/UDP4/UDP6。</summary>
+    private static int TableIndex(bool tcp, int family) =>
+        (tcp ? 0 : 2) + (family == PortNative.AfInet6 ? 1 : 0);
+
+    private static string FailureText(TableFailure failure, uint errorCode) => failure switch
+    {
+        TableFailure.AccessDenied => $"读取被拒绝 win32={errorCode}",
+        TableFailure.Win32 => $"读取失败 win32={errorCode}",
+        TableFailure.SizeTooLarge => "读取失败 表大小超过上限",
+        TableFailure.RetrySizeBad => "读取失败 重试后表大小异常",
+        TableFailure.RetryExhausted => "读取失败 重试次数用尽",
+        TableFailure.BufferTooSmall => "读取失败 缓冲区过小",
+        TableFailure.RowCountExceeds => "读取失败 行数超出缓冲区",
+        TableFailure.RowOutOfBounds => "读取失败 行越界",
+        _ => "读取失败"
+    };
 
     private static TableResult ReadTable(bool tcp, int family)
     {
@@ -122,7 +147,7 @@ public static class PortReader
             return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.NoData);
 
         if (size > MaxTableBytes)
-            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "表大小超过上限");
+            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, TableFailure.SizeTooLarge);
 
         for (int attempt = 0; attempt < 3; attempt++)
         {
@@ -137,7 +162,7 @@ public static class PortReader
                     // 表在两次调用之间增长：释放后按新大小重试。
                     size = actual;
                     if (size <= 0 || size > MaxTableBytes)
-                        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "重试后表大小异常");
+                        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, TableFailure.RetrySizeBad);
                     continue;
                 }
 
@@ -153,7 +178,7 @@ public static class PortReader
             }
         }
 
-        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "重试次数用尽");
+        return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, TableFailure.RetryExhausted);
     }
 
     private static uint Call(bool tcp, IntPtr table, ref int size, int family)
@@ -163,13 +188,12 @@ public static class PortReader
             : PortNative.GetExtendedUdpTable(table, ref size, false, family, PortNative.UdpTableOwnerPid, 0);
     }
 
-    private static TableResult FromError(uint code)
-    {
-        PortQueryStatus status = code == NativeMethods.ERROR_ACCESS_DENIED
-            ? PortQueryStatus.AccessDenied
-            : PortQueryStatus.Error;
-        return new TableResult(Array.Empty<PortEntry>(), status, code);
-    }
+    private static TableResult FromError(uint code) =>
+        code == NativeMethods.ERROR_ACCESS_DENIED
+            ? new TableResult(
+                Array.Empty<PortEntry>(), PortQueryStatus.AccessDenied, TableFailure.AccessDenied, code)
+            : new TableResult(
+                Array.Empty<PortEntry>(), PortQueryStatus.Error, TableFailure.Win32, code);
 
     private static TableResult Parse(
         IntPtr buffer,
@@ -178,7 +202,7 @@ public static class PortReader
         int family)
     {
         if (size < 4)
-            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "缓冲区过小");
+            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, TableFailure.BufferTooSmall);
 
         uint count = (uint)Marshal.ReadInt32(buffer, 0);
         bool ipv6 = family == PortNative.AfInet6;
@@ -188,7 +212,7 @@ public static class PortReader
 
         int maxRows = (size - 4) / rowSize;
         if (count > (uint)maxRows)
-            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "行数超出缓冲区");
+            return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, TableFailure.RowCountExceeds);
 
         // 全表模式下条目可能上千，先按表大小估个容量，减少 List 扩容。
         int capacity = (int)Math.Min((long)count, 8192L);
@@ -198,7 +222,7 @@ public static class PortReader
         {
             int offset = 4 + (int)i * rowSize;
             if (offset < 4 || offset + rowSize > size)
-                return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, Reason: "行越界");
+                return new TableResult(Array.Empty<PortEntry>(), PortQueryStatus.Error, TableFailure.RowOutOfBounds);
 
             uint ownerPid = ReadOwnerPid(buffer, offset, tcp, ipv6);
 
@@ -328,12 +352,71 @@ public static class PortReader
     };
 
     /// <summary>
-    /// 单张表的读取结果。ErrorCode 是 Win32 返回码，Reason 用于没有错误码的内部失败，
-    /// 两者都只为日志服务。
+    /// 单张表的读取结果。Failure + ErrorCode 既用于日志文案，也组成失败签名，
+    /// 让同一张表的同一种失败只记一次日志。
     /// </summary>
     private readonly record struct TableResult(
         PortEntry[] Entries,
         PortQueryStatus Status,
-        uint ErrorCode = 0,
-        string? Reason = null);
+        TableFailure Failure = TableFailure.None,
+        uint ErrorCode = 0)
+    {
+        /// <summary>0 表示正常；否则是「失败种类 + 错误码」。不需要日志时保持 0。</summary>
+        public long Signature => Failure == TableFailure.None
+            ? 0
+            : TableFailureSignature.Of(Failure, ErrorCode);
+    }
+}
+
+/// <summary>
+/// 单张端口表的失败种类。数值参与日志签名，只增不改；None 必须保持 0。
+/// </summary>
+internal enum TableFailure
+{
+    None = 0,
+    AccessDenied,
+    Win32,
+    Exception,
+    SizeTooLarge,
+    RetrySizeBad,
+    RetryExhausted,
+    BufferTooSmall,
+    RowCountExceeds,
+    RowOutOfBounds
+}
+
+internal static class TableFailureSignature
+{
+    /// <summary>失败种类占高 32 位、错误码/原因占低 32 位，0 留给“正常”。</summary>
+    public static long Of(TableFailure failure, uint code) =>
+        failure == TableFailure.None ? 0 : ((long)failure << 32) | code;
+}
+
+internal enum PortLogAction
+{
+    None,
+    Failure,
+    Recovery
+}
+
+/// <summary>
+/// 端口表失败日志的状态机：每张表记住上一次的失败签名，签名变了才返回需要写日志，
+/// 从失败恢复为正常时返回一次 Recovery。端口视图 2Hz 轮询，签名不变时完全不写日志。
+///
+/// 每次观察只用一次 Interlocked.Exchange 更新一个 long：不加锁、不分配对象。
+/// 正常只有轮询线程一个使用者，Interlocked 只是防止意外并发时状态撕裂。
+/// </summary>
+internal sealed class PortTableFailureLog
+{
+    private readonly long[] _lastSignature;
+
+    public PortTableFailureLog(int tableCount = 4) => _lastSignature = new long[tableCount];
+
+    public PortLogAction Observe(int tableIndex, long signature)
+    {
+        long previous = Interlocked.Exchange(ref _lastSignature[tableIndex], signature);
+
+        if (signature == previous) return PortLogAction.None;
+        return signature == 0 ? PortLogAction.Recovery : PortLogAction.Failure;
+    }
 }

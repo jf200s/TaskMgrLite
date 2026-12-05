@@ -41,4 +41,23 @@ public static partial class SelfTest
         Equal((int)PortQueryStatus.Error,
             (int)PortReader.ResolveStatus(0, denied: true, error: true), "error wins over denial when there are no rows");
     }
+
+    private static void PortTableLogOnlyOnChange()
+    {
+        var log = new PortTableFailureLog(4);
+        long denied5 = TableFailureSignature.Of(TableFailure.AccessDenied, 5);
+        long win32_87 = TableFailureSignature.Of(TableFailure.Win32, 87);
+
+        Equal((int)PortLogAction.None, (int)log.Observe(0, 0), "healthy table logs nothing");
+        Equal((int)PortLogAction.Failure, (int)log.Observe(0, denied5), "first failure logs once");
+        Equal((int)PortLogAction.None, (int)log.Observe(0, denied5), "the same failure is not repeated");
+        Equal((int)PortLogAction.None, (int)log.Observe(0, denied5), "repeating the same failure stays silent");
+        Equal((int)PortLogAction.Failure, (int)log.Observe(0, win32_87), "a changed signature logs again");
+        Equal((int)PortLogAction.Recovery, (int)log.Observe(0, 0), "recovery logs once");
+        Equal((int)PortLogAction.None, (int)log.Observe(0, 0), "staying healthy stays silent");
+
+        Equal((int)PortLogAction.Failure, (int)log.Observe(1, denied5), "another table has its own signature");
+        Equal((int)PortLogAction.None, (int)log.Observe(0, 0), "table slots are independent");
+        Equal((int)PortLogAction.Recovery, (int)log.Observe(1, 0), "the other table recovers on its own");
+    }
 }
