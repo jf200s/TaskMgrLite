@@ -10,7 +10,7 @@ namespace TaskMgrLite.Core;
 
 
 /// <summary>
-/// 无依赖自检套件入口。各测试按功能拆在 SelfTest.Tree / Snapshot / Ports / Core。
+/// 无依赖自检套件入口。各测试按功能拆在 SelfTest.Tree / TreeOrder / Snapshot / Ports / Core / Architecture。
 /// </summary>
 public static partial class SelfTest
 {
@@ -118,6 +118,7 @@ public static partial class SelfTest
         Check("tree order steady state allocates nothing", TreeOrderSteadyStateAllocatesNothing);
         Check("sibling comparer treats nan consistently", SiblingComparerNaNIsConsistent);
         Check("visible list sync forced replace", VisibleListSyncForcedReplace);
+        Check("core does not reference ui types", CoreDoesNotReferenceUiTypes);
 
         Log.WriteLine($"[test] {_passed} passed, {_failed} failed");
         return _failed;

@@ -51,6 +51,7 @@ src/TaskMgrLite/Core/SelfTest.Tree.cs=831
   2. 极强耦合、无法独立成类型的实现细节，且文件名必须是 `Type.Part.cs`。
 - UI 代码：一个 `UserControl` 一个视图文件；共享样式放 `Themes/`；code-behind 只做控件事件接线，不写数据逻辑。
 - 纯逻辑优先放 `Core/`，可被 `--selftest` 覆盖；UI 只做绑定、Diff 和调度。
+- `Core/` 不得引用 UI 类型（`System.Windows*`、`System.Xaml`、`ViewModels/`、`Views/`、`MainWindow`、`App`），由 `--selftest` 的反射检查守卫（`SelfTest.Architecture.cs`）。
 - 不以“少几个文件”为目标；文件数量增加但职责清楚，是可接受的交换。
 
 ## 检查方式
