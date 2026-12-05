@@ -119,6 +119,8 @@ public static partial class SelfTest
         Check("sibling comparer treats nan consistently", SiblingComparerNaNIsConsistent);
         Check("visible list sync forced replace", VisibleListSyncForcedReplace);
         Check("core does not reference ui types", CoreDoesNotReferenceUiTypes);
+        Check("enum failure log is throttled", EnumFailureLogThrottle);
+        Check("port status prefers error over denied", PortStatusAggregation);
 
         Log.WriteLine($"[test] {_passed} passed, {_failed} failed");
         return _failed;
