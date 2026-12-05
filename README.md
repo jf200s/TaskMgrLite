@@ -131,6 +131,8 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 - 命令行/详情只在需要时读，LRU 缓存；采集热路径不碰 OpenProcess。
 - 树杀按点击时的快照执行，之后新出生的后代不在本轮计划内。
 
+模块划分、数据流、线程模型和分层约束见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
 ## 构建、测试、发布
 
 ```powershell
