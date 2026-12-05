@@ -1,7 +1,8 @@
 using System.Collections.Concurrent;
 using System.Windows.Threading;
+using TaskMgrLite.Core;
 
-namespace TaskMgrLite.Core;
+namespace TaskMgrLite.ViewModels;
 
 /// <summary>
 /// 详情面板的路径/用户名懒加载服务。
@@ -24,6 +25,10 @@ public sealed class ProcessDetailsService : IDisposable
 
     private readonly Thread _worker;
     private volatile bool _disposed;
+
+    // 与 CommandLineService 同策略：失败以状态码返回，异常才是意外，按 5 秒节流记录。
+    private const long ErrorLogIntervalMs = 5_000;
+    private long _lastErrorLogMs;
 
     public ProcessDetailsService(
         Dispatcher dispatcher,
@@ -88,8 +93,9 @@ public sealed class ProcessDetailsService : IDisposable
             {
                 result = ProcessDetailsReader.Read(key);
             }
-            catch
+            catch (Exception ex)
             {
+                LogReadFailure(key, ex);
                 result = new ProcessDetailsResult(
                     null, ProcessInfoStatus.Error,
                     null, ProcessInfoStatus.Error);
@@ -106,6 +112,15 @@ public sealed class ProcessDetailsService : IDisposable
                 break;
             }
         }
+    }
+
+    private void LogReadFailure(ProcKey key, Exception ex)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastErrorLogMs < ErrorLogIntervalMs) return;
+
+        _lastErrorLogMs = now;
+        Log.WriteLine($"[details] read failed pid={key.Pid} type={ex.GetType().Name} msg={ex.Message}");
     }
 
     private void Complete(ProcKey key, ProcessDetailsResult result)

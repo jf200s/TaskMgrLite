@@ -82,7 +82,7 @@ public sealed class MetricsCollector : IDisposable
 
     /// <summary>
     /// 采样一次。首次调用建立 CPU / 磁盘 / 网络基线，对应 Valid 为 false；
-    /// 第二次开始返回速率。SMBIOS 与 DXGI 只在第一次调用时初始化。
+    /// 第二次开始返回速率。SMBIOS 与 DXCore 只在第一次调用时初始化。
     /// </summary>
     public MetricsSnapshot Sample()
     {

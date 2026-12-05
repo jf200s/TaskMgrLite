@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -40,6 +40,13 @@ public partial class MainWindow : Window
         ProcessList.AddHandler(
             ScrollViewer.ScrollChangedEvent,
             new ScrollChangedEventHandler(OnListScrollChanged));
+
+        // DataContext 由 App 在构造之后赋值，这里跟随它挂/摘过滤事件。
+        DataContextChanged += (_, e) =>
+        {
+            if (e.OldValue is MainViewModel oldVm) oldVm.FilterApplied -= OnFilterApplied;
+            if (e.NewValue is MainViewModel newVm) newVm.FilterApplied += OnFilterApplied;
+        };
 
         _rowMenu = (ContextMenu)FindResource("RowContextMenu");
         _blankMenu = (ContextMenu)FindResource("BlankContextMenu");
@@ -130,8 +137,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 方向判定问 VM：排序状态是 VM 的唯一事实，窗口不再自己记一份，
-        // 否则切树形挂起排序后这里会算错方向。
+        // 方向判定问 VM：排序状态是 VM 的唯一事实，窗口不再自己记一份。
+        // 树形下点列头只重排同级、不切模式，所以这里也不需要区分模式。
         vm.ToggleSort(key);
     }
 
@@ -391,7 +398,13 @@ public partial class MainWindow : Window
 
         UiState? state = (DataContext as MainViewModel)?.CaptureUiState();
         if (!ElevationHelper.TryRestartElevated(state))
+        {
             ShowToast("提权启动被取消或失败。");
+            return;
+        }
+
+        // 提权进程已拉起：退出当前实例由 UI 侧负责，ElevationHelper 不再依赖 Application。
+        Application.Current.Shutdown();
     }
 
     private void OnListPreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -519,6 +532,36 @@ public partial class MainWindow : Window
             $"canContentScroll={ScrollViewer.GetCanContentScroll(ProcessList)} " +
             $"isVirtualizing={VirtualizingPanel.GetIsVirtualizing(ProcessList)} " +
             $"scrollUnit={VirtualizingPanel.GetScrollUnit(ProcessList)}");
+    }
+
+    /// <summary>
+    /// 搜索过滤后必须把虚拟化列表滚回顶部。过滤把 390+ 行压成几行时，ScrollViewer
+    /// 仍停在旧偏移，VirtualizingStackPanel 不会实现任何行——UIA 和用户都只看到空白。
+    /// </summary>
+    private void OnFilterApplied(object? sender, EventArgs e)
+    {
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            ScrollViewer? scroll = FindScrollViewer(ProcessList);
+            scroll?.ScrollToTop();
+
+            if (ProcessList.Items.Count > 0)
+                ProcessList.ScrollIntoView(ProcessList.Items[0]);
+        }));
+    }
+
+    internal static ScrollViewer? FindScrollViewer(DependencyObject root)
+    {
+        if (root is ScrollViewer viewer) return viewer;
+
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            ScrollViewer? found = FindScrollViewer(VisualTreeHelper.GetChild(root, i));
+            if (found is not null) return found;
+        }
+
+        return null;
     }
 
     private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject

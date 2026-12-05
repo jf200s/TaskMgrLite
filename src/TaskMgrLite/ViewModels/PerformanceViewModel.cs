@@ -24,12 +24,9 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     private const double ChartHeight = 64;
     private const double ChartStepX = 10;
 
-    // 文本 1Hz 更新，折线 0.5Hz 重绘：Polyline 每改一个 Point 都会重建 geometry，
-    // 1Hz 全量刷新会把 WPF 分配推到 0.1MB/s 以上；2s 刷新仍保持 60 秒窗口。
-    private const int DisplayRefreshTicks = 1;
-
-    // 采集与 UI 都是 1Hz：性能页的体验优先，WPF 文本/图表分配按已确认的
-    // 0.12–0.14MB/s 量级接受，不再做降频。
+    // 采集与 UI 都是 1Hz：每个 tick 都刷新文本和折线，不做降频。
+    // 折线全量重绘的 WPF 分配实测在 0.12–0.14MB/s，可接受；
+    // 降频只会让图表比文字慢一拍，没有对应的收益。
 
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _uiTimer;
@@ -47,7 +44,6 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     private Thread? _thread;
     private MetricsSnapshot _latest;
     private long _appliedSequence;
-    private int _uiTick;
     private bool _isActive;
     private bool _unavailable;
     private bool _disposed;
@@ -184,7 +180,6 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsActive));
 
         _appliedSequence = 0;
-        _uiTick = 0;
         ResetHistory();
         _latest = default;
 
@@ -302,17 +297,13 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
 
     private void Apply(MetricsSnapshot s)
     {
-        // 1Hz 采样照常进入历史窗口；UI 文本/折线每 2 个 tick 刷新一次。
+        // 1Hz 采样直接进入历史窗口，并在同一个 tick 刷新文本与折线。
         Push(_cpuSamples, s.CpuValid ? s.CpuUsagePercent : _cpuSamples[^1]);
         Push(_diskReadSamples, s.DiskValid ? s.DiskReadBytesPerSec : _diskReadSamples[^1]);
         Push(_diskWriteSamples, s.DiskValid ? s.DiskWriteBytesPerSec : _diskWriteSamples[^1]);
         Push(_rxSamples, s.NetworkValid ? s.NetworkRxBytesPerSec : _rxSamples[^1]);
         Push(_txSamples, s.NetworkValid ? s.NetworkTxBytesPerSec : _txSamples[^1]);
         Push(_gpuSamples, s.GpuUtilizationValid ? s.GpuUtilizationPercent : _gpuSamples[^1]);
-
-        _uiTick++;
-        if (_uiTick % DisplayRefreshTicks != 0)
-            return;
 
         CpuText = s.CpuValid ? $"{s.CpuUsagePercent:0.0}%" : "—";
 

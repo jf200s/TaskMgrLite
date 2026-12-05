@@ -15,3 +15,4 @@
 - [design-round4.md](archive/design-round4.md)
 - [design-round5.md](archive/design-round5.md)
 - [design-network-ports.md](archive/design-network-ports.md)：旧的详情面板单进程端口查询，已被独立视图取代。
+- [perf-api-selection.md](../perf-api-selection.md)：2026-11-26 的性能监控 API 选型调研；GPU 部分（占用率 N/A、本进程显存）已被 0.1.05 的 DXCore 实现取代。

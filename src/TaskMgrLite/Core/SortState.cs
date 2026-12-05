@@ -4,7 +4,7 @@ namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 列排序状态。只描述“按哪一列、什么方向”，不持有视图。
-/// 树形模式挂起、平铺模式应用，由调用方根据 ShouldApply / IsSuspended 判断。
+/// 平铺模式交给视图排序（ShouldApply）；树形模式由 TreeFlattener 只排同级，不走视图。
 /// </summary>
 public readonly record struct SortState(string? Key, ListSortDirection Direction)
 {
@@ -44,13 +44,12 @@ public readonly record struct SortState(string? Key, ListSortDirection Direction
     public static bool CanSort(string? key) =>
         IsKnownKey(key) && key != "CommandLine";
 
-    /// <summary>平铺模式且有排序时才应用。</summary>
+    /// <summary>
+    /// 平铺模式且有排序时，才把排序条件交给视图。
+    /// 树形的顺序来自展平结果（同级按本状态排），视图自带的排序必须空着，否则会把父子行打散。
+    /// </summary>
     public bool ShouldApply(ProcessViewMode mode) =>
         mode == ProcessViewMode.Flat && HasSort;
-
-    /// <summary>树形模式下排序被挂起，但状态仍然保留。</summary>
-    public bool IsSuspended(ProcessViewMode mode) =>
-        mode == ProcessViewMode.Tree && HasSort;
 
     public static bool IsKnownKey(string? key) => key is
         "Name" or "Pid" or "ParentPid" or "CpuPercent" or

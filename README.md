@@ -1,4 +1,4 @@
-﻿# TaskMgrLite
+# TaskMgrLite
 
 [![CI](https://github.com/jf200s/TaskMgrLite/actions/workflows/ci.yml/badge.svg)](https://github.com/jf200s/TaskMgrLite/actions/workflows/ci.yml)
 
@@ -11,7 +11,7 @@
 ## 硬核特性
 
 - **原生解析，不走 WMI / PerformanceCounter**：一次 `NtQuerySystemInformation(SystemProcessInformation)` 拿全量进程，unsafe 偏移直读，零分配解析。
-- **极速启动**：自包含 ReadyToRun 发布，不压缩单文件；0.1.x 本机 10 次实测中位 **813ms**。
+- **极速启动**：自包含 ReadyToRun 发布，不压缩单文件；0.1.03 交流供电热启动 10 次中位 **844.5ms**，剔除异常扫描后典型 **800.5ms**，见下文性能基线。
 - **极低分配**：1Hz 采集稳态 `[enum]` 分配多数为 0，进程视图 125 秒长跑统计均值 **0.14MB/s**；性能页激活时总体约 **0.20–0.24MB/s**，切走后回到 **0.08–0.09MB/s**，性能采集器本身稳态 **0 B/次**。
 - **300+ 进程可用**：树形结构在采集侧建 parent→children 索引，UI 侧 O(n) 展平为可见行，交给 ListView 虚拟化。
 - **不可变快照 + 原子交换**：采集线程只生产不可变数组，UI 无锁读取；UI 忙时覆盖式丢弃旧快照，不排队。
@@ -21,11 +21,11 @@
 - **独立性能视图**：左侧导航切换 CPU、物理内存、系统磁盘/网络吞吐、GPU 显存与引擎占用率；全部走原生 API，60 秒环形历史 + 原生 `Polyline` 折线，1Hz 采集/刷新，切走立即停止采集线程。GPU 部分走 DXCore：全系统专用显存 + 各引擎取最大值的占用率（与任务管理器同口径），不引入 PDH/WMI。
 - **完整右键菜单**：打开文件所在位置、复制 PID、复制路径、结束进程、结束进程树；空白处右键刷新。
 - **树杀按快照 DFS 后序**：后代先于祖先，逐个报告成功/失败；PID 复用用创建时间校验。
-- **排序可保留**：数值列首次点击降序、名称升序；命令行列不支持排序；树形下排序挂起、箭头变暗，切回平铺恢复。批量替换后仍保持选中行。
+- **排序可保留**：数值列首次点击降序、名称升序；命令行列不支持排序；树形下点列头就地重排同级、箭头保持高亮，父子始终相邻。批量替换后仍保持选中行。
 - **树形键盘**：Left 折叠、Right 展开，不引入 TreeView。
 - **提权状态恢复**：提权重启前保存搜索词、折叠集合、视图模式和列排序，新进程恢复。
 - **Windows 11 外观**：DWM 圆角 + Mica（90% 暗色罩层），失败自动回退纯暗色；交替行背景提升长列表可读性。
-- **无依赖自检**：`--selftest` 覆盖树、折叠、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离等 **72 个用例**。
+- **无依赖自检**：`--selftest` 覆盖树、折叠、同级排序与搜索过滤、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离；用例清单见 `src/TaskMgrLite/Core/SelfTest.cs` 的注册列表。
 
 ## 性能视图预览
 
@@ -67,6 +67,9 @@ D:\path\to\TaskMgrLite.exe
 | `--diag-round3` | 真实内核路径诊断：读命令行、PID 复用保护、单杀/受控进程树杀 |
 | `--diag-round4` | 真实路径/用户名读取、Explorer 参数校验、手动刷新唤醒 |
 | `--diag-perf` | 原生结构布局、首/次帧契约、稳态零分配、SMBIOS/DXCore 降级检查 |
+| `--diag-search` | 真实窗口回归：虚拟化列表滚到底再搜索，断言首项重新可见、计数为过滤后的值 |
+| `--diag-search-restore` | 真实窗口回归：以保存的搜索词启动，断言第一屏就有可见结果 |
+| `--diag-search-empty` | 真实窗口回归：用一个保证无匹配的搜索词（默认 `__taskmgr_no_such_process__`，可被 `--diag-term=` 覆盖），断言 0 行且显示空结果状态 |
 | `--probe-exit` | 启动 3 秒后自动退出，用于启动测量 |
 
 示例：
@@ -82,9 +85,9 @@ D:\path\to\TaskMgrLite.exe
 
 ## 使用说明
 
-- **搜索**：顶部搜索框按进程名或 PID 过滤，150ms 防抖；搜索时自动切平铺。
+- **搜索**：顶部搜索框按进程名或 PID 过滤，150ms 防抖；树形下只由匹配的进程重建树，父进程不匹配的行升为根、深度从 0 起算，折叠状态保留，清空搜索后恢复原状；平铺下靠视图过滤隐藏行。
 - **树形 / 平铺**：右上角按钮显示下一步动作（切到平铺 / 切到树形）。树形下点 ▾ / ▸ 展开或折叠；选中行后按 Left 折叠、Right 展开。
-- **排序**：数值列（PID、CPU、内存、句柄等）首次点击降序，名称升序；列头 ▲/▼ 使用 Accent 色。树形下箭头变暗表示排序挂起，切回平铺恢复。命令行是懒加载，不支持排序，点击会提示。
+- **排序**：数值列（PID、CPU、内存、句柄等）首次点击降序，名称升序；列头 ▲/▼ 使用 Accent 色。树形下点列头就地重排同级、箭头不再变暗；没有排序列时同级按名称（忽略大小写）、PID 稳定排序。命令行是懒加载，不支持排序，点击会提示。
 - **详情面板**：选中任意行，底部显示名称、PID、父 PID、启动时间、用户名、完整路径和命令行。
 - **网络端口**：左侧导航切到“网络端口”，全系统列表每 500ms 刷新；按协议、地址、状态、PID、进程名搜索，点列头排序。切回“进程”立即停止轮询，进程列表保持原样；普通权限失败显示“无权限读取”。
 - **性能**：左侧导航切到“性能”，CPU/内存/磁盘/网络/GPU 原生指标 1Hz 刷新；折线显示最近 60 秒，窗口高度不足时可滚动。切走后采集线程立即停止。
@@ -95,11 +98,12 @@ D:\path\to\TaskMgrLite.exe
 
 ## 性能基线（0.1.x 本机实测）
 
-Windows 11 / .NET 11.0.100，2026-11-22：
+Windows 11 / .NET 11.0.100。启动和长跑不是同一轮测量，版本与日期分别标注：
 
-- 启动 10 次：822 / 845 / 811 / 793 / 815 / 790 / 825 / 815 / 796 / 797ms，中位 **813ms**（min 790 / max 845）。
+- 启动（0.1.03 复测，2026-11-26，交流供电、电池 100%，热启动 10 次）：中位 **844.5ms**；10 次中有 4 次是 1s 以上的异常扫描（最高 3809ms），剔除后余下 6 次落在 776–858ms、中位 **800.5ms**。
   - 未达到 800ms 的内部目标；原锁定口径 <1500ms 通过。
-- 125 秒真实长跑（约 360–400 个进程，未选中详情）：
+  - 0.1.01 历史数据（2026-11-22）：822 / 845 / 811 / 793 / 815 / 790 / 825 / 815 / 796 / 797ms，中位 **813ms**（min 790 / max 845）。
+- 125 秒真实长跑（0.1.01，约 360–400 个进程，未选中详情）：
   - 专用工作集：min 47.9 / mean 62.3 / max **69.1MB**（<80MB）
   - 工作集 max 164.7MB；私有提交 max 101.8MB
   - GC：Gen0=2，Gen1=1，Gen2=0
@@ -108,7 +112,7 @@ Windows 11 / .NET 11.0.100，2026-11-22：
   - 统计分配：mean 0.14MB/s，max 1.63MB/s
   - `[enum]` 155 次：mean 0.4KB/次，max 62KB/次，min 0
 
-进程数比 Round 4 基线少（约 360–400 vs 440），内存数字不宜直接横向比较。这些数字是 0.1.01 发布包的实际采样结果，不把“日志前的 0KB”当作整轮零分配。Gen2=0、125 秒内未破 80MB，目前按无泄漏处理。
+进程数比 Round 4 基线少（约 360–400 vs 440），内存数字不宜直接横向比较。上面长跑的数字是 0.1.01 发布包的实际采样结果，不把“日志前的 0KB”当作整轮零分配。Gen2=0、125 秒内未破 80MB，目前按无泄漏处理。
 
 ## 架构一句话
 
@@ -123,7 +127,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 关键取舍：
 
 - 不用 WPF TreeView：虚拟化不可用，改用扁平可见行。
-- 排序即平铺：避免“按 CPU 排序后父子不相邻”的界面歧义。
+- 树形排序只排同级：父子始终相邻，避免“按 CPU 排序后父子不相邻”的界面歧义。
 - 命令行/详情只在需要时读，LRU 缓存；采集热路径不碰 OpenProcess。
 - 树杀按点击时的快照执行，之后新出生的后代不在本轮计划内。
 
@@ -136,18 +140,34 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 # 自检 + diag + 启动测量
 .\scripts\check.ps1 -StartupRuns 10
 
-# 加上树形/平铺选中与右键菜单 UI 自动化
+# 加上树形/平铺选中、右键菜单、网络端口视图与搜索滚动 UI 自动化
 .\scripts\check.ps1 -Ui -StartupRuns 3
 
 # 干净发布包：dist\TaskMgrLite-win-x64\ + zip + SHA256
-.\scripts\release.ps1 -Version 0.1.01 -Ui
+# 版本默认取 csproj 的 <Version>；必须在干净提交上运行，可选跑 UI 回归
+.\scripts\release.ps1 -Ui
+
+# 本地快速迭代：跳过 selftest/diag/UI，产物名带 -untested；-AllowDirty 放行未提交改动
+.\scripts\release.ps1 -SkipTests -AllowDirty
 ```
 
-`release.ps1` 会清空 staging、重新 publish、跑 selftest 与 diag、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。
+`release.ps1` 先做两道门禁：`-Version` 必须与 csproj 的 `<Version>` 一致（不传就直接用 csproj 的值，发布工作流正是靠这一点保证 tag == csproj），工作区有未提交改动则列出文件并中止（`-AllowDirty` 仅供本地实验）。然后清空 staging、重新 publish、跑 selftest 与 diag、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。`-SkipTests` 只用于本地快速迭代：zip 名带 `-untested` 后缀、`VERSION.txt` 也标注，不能当正式发布包。
+
+### 其它脚本
+
+`check.ps1 -Ui` 会调用 `test-tree-flat-selection.ps1`、`test-context-menu.ps1`、`test-network-view.ps1` 三个 UIA 脚本，以及 `--diag-search`、`--diag-search-restore`、`--diag-search-empty` 三个搜索滚动诊断；下面这些没有接进 `check.ps1`，按需单独运行：
+
+| 脚本 | 作用 | 需要桌面 | 产物 |
+|---|---|---|---|
+| `scripts/collect.ps1` | 一条命令跑完构建、N 次启动采样和一段 `--stats` 观测；`-SkipBuild` 跳过构建 | 是（会启动 GUI） | `artifacts\startup-results.csv`、`artifacts\last-startup.log`、`artifacts\stats.log`（已忽略） |
+| `scripts/measure-startup.ps1` | 进程创建到首帧的启动耗时，默认真实数据 10 次，`-Fake` 测 400 行假数据 | 是 | 仓库根目录 `startup-results.csv` 和 `last-startup.log`（均已忽略） |
+| `scripts/run-stats.ps1` | 前台跑 `--stats`，每 2 秒输出一行资源数字 | 是（会开窗口） | 只输出到控制台；日志在 `%TEMP%\TaskMgrLite\run.log` |
+| `scripts/build-mcp.ps1` | 发布本地 ShellMcp 服务 | 否 | `tools\ShellMcp\out\`（已忽略），并打印 exe 路径 |
+| `tools/ShellMcp` | 最小 stdio MCP server，只暴露一个 `run` 工具，在指定根目录内执行 PowerShell | 否 | 无 |
 
 ## 开发规范
 
-文件规模硬上限和“存量只能变小”的基线规则见 [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md)。`scripts/check.ps1` 第一步和 CI 都会执行 `scripts/check-file-size.ps1`。
+文件规模硬上限和“存量只能变小”的基线规则见 [docs/CODE_STANDARDS.md](docs/CODE_STANDARDS.md)。`scripts/check.ps1` 第一步和 CI 都会执行 `scripts/check-file-size.ps1`。提交信息的格式和类型见 [docs/COMMIT_CONVENTION.md](docs/COMMIT_CONVENTION.md)。
 
 ## 已知限制
 
@@ -155,9 +175,9 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 - 二进制未签名，首次运行可能触发 Windows SmartScreen。
 - Mica/圆角只在 Windows 11 生效；Windows 10 自动回退纯暗色。
 - 受保护进程（PPL/系统进程）即使提权也可能无法读取路径或结束。
-- 800ms 启动目标未达成，当前 0.1.x 中位 813ms；不为了 13ms 引入复杂懒加载。
+- 800ms 启动目标未达成：0.1.03 交流供电热启动 10 次中位 844.5ms（剔除异常扫描后典型 800.5ms）；不为几十毫秒的差距引入复杂懒加载。
 - 树杀只覆盖点击时快照；点击后新出生的后代需要下一轮手动处理。
-- 列排序不是实时排序：内存/CPU 每秒变化后，需要重新点列头或切换模式才会重排；列头箭头只表示当前排序条件。
+- 列排序不是实时排序：内存/CPU 每秒变化后，需要重新点列头才会重排，平铺和树形都一样。树形下新出现的行（新进程、折叠或过滤后重新出现）按当前数值插入所在同级组，已有的行不动；列头箭头只表示当前排序条件。
 - 命令行是懒加载的，不支持排序；点击“命令行”列头会提示，列头本身也做了弱化处理。
 - 网络端口只在视图激活时按 2Hz 轮询；只覆盖 TCP/UDP（无 RAW/ICMP），UDP 远程地址和状态显示“—”；端口表只有 PID，PID 复用期间进程名可能短暂错位。
 

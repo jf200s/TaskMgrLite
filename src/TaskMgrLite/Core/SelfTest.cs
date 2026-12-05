@@ -10,7 +10,7 @@ namespace TaskMgrLite.Core;
 
 
 /// <summary>
-/// 无依赖自检套件入口。各测试按功能拆在 SelfTest.Tree / Snapshot / Ports / Core。
+/// 无依赖自检套件入口。各测试按功能拆在 SelfTest.Tree / TreeOrder / Snapshot / Ports / Core / Architecture。
 /// </summary>
 public static partial class SelfTest
 {
@@ -52,10 +52,10 @@ public static partial class SelfTest
         Check("ui state accepts legacy json", UiStateAcceptsLegacyJson);
         Check("ui state drops unknown sort key", UiStateDropsUnknownSortKey);
         Check("elevation args preserve flags and path", ElevationArguments);
-        Check("restore forces flat with search", UiStateNormalizeForcesFlat);
+        Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
         Check("sort next flips same key", SortNextFlipsSameKey);
         Check("sort next resets on new key", SortNextResetsOnNewKey);
-        Check("sort state suspends in tree and resumes in flat", SortStateModeGate);
+        Check("sort state only reaches the flat view", SortStateModeGate);
         Check("sort first numeric click is descending", SortFirstNumericDescending);
         Check("sort first text click is ascending", SortFirstTextAscending);
         Check("sort command line is disabled", SortCommandLineDisabled);
@@ -94,6 +94,41 @@ public static partial class SelfTest
         Check("parse into validates bounds", ParseIntoBounds);
         Check("bulk visible sync resets once", BulkVisibleSync);
         Check("fake data never uses native lazy load", FakeDataNativeGuard);
+        Check("tree default order is name then pid", TreeDefaultOrderIsNameThenPid);
+        Check("tree default options keep input order", TreeDefaultOptionsKeepInputOrder);
+        Check("tree sibling sort by numeric columns", TreeSiblingSortNumericColumns);
+        Check("tree sibling sort by text and pid", TreeSiblingSortTextAndPid);
+        Check("tree sibling sort breaks ties by pid", TreeSiblingSortTieBreaksByPid);
+        Check("tree sibling sort ignores input order", TreeSiblingSortIsInputOrderIndependent);
+        Check("tree sibling order is sticky between snapshots", TreeSiblingOrderIsStickyBetweenSnapshots);
+        Check("tree sibling order under filter change", TreeSiblingOrderUnderFilterChange);
+        Check("tree sibling order after reappearing rows", TreeSiblingOrderReappearingRowsResort);
+        Check("tree sibling order after a parent exits", TreeSiblingOrderAfterParentExit);
+        Check("tree sibling order when the filter widens", TreeSiblingOrderWhenFilterWidens);
+        Check("tree sibling order keeps a late promoted row last", TreeSiblingOrderPromotedRowWithLatePosition);
+        Check("tree sibling sort handles large groups", TreeSiblingSortLargeGroups);
+        Check("tree sibling sort matches linq oracle", SiblingSortMatchesLinqOracle);
+        Check("tree filter rebuilds the forest", TreeFilterRebuildsForest);
+        Check("tree filter matches pid", TreeFilterMatchesPid);
+        Check("tree filter combines with sort and collapse", TreeFilterCombinesWithSortAndCollapse);
+        Check("tree filter with no match or blank term", TreeFilterNoMatchAndBlank);
+        Check("tree filter skips cycle fallback", TreeFilterSkipsCycleFallback);
+        Check("tree filter does not leak into kill plan", TreeFilterDoesNotLeakIntoKillPlan);
+        Check("tree filter grows past initial capacity", TreeFilterGrowsPastInitialCapacity);
+        Check("tree order steady state allocates nothing", TreeOrderSteadyStateAllocatesNothing);
+        Check("sibling comparer treats nan consistently", SiblingComparerNaNIsConsistent);
+        Check("visible list sync forced replace", VisibleListSyncForcedReplace);
+        Check("core does not reference ui types", CoreDoesNotReferenceUiTypes);
+        Check("enum failure log is throttled", EnumFailureLogThrottle);
+        Check("port status prefers error over denied", PortStatusAggregation);
+        Check("port table log only on change", PortTableLogOnlyOnChange);
+        Check("row table applies snapshot and reuses rows", RowTableAppliesSnapshot);
+        Check("row table treats pid reuse as a new row", RowTableTreatsPidReuseAsNewRow);
+        Check("row table loads items and maps pids", RowTableLoadsItemsAndMapsPids);
+        Check("tree visibility rebuilds tree and flat", TreeVisibilityRebuildsTreeAndFlat);
+        Check("tree visibility prunes leaf collapse", TreeVisibilityPrunesLeafCollapse);
+        Check("tree visibility keeps collapse while filtering", TreeVisibilityKeepsCollapseWhileFiltering);
+        Check("status text counts and sort suffix", StatusTextCountsAndSort);
 
         Log.WriteLine($"[test] {_passed} passed, {_failed} failed");
         return _failed;

@@ -1,8 +1,9 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
+using TaskMgrLite.Core;
 
-namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Diagnostics;
 
 /// <summary>
 /// 冷启动测量：进程创建（内核记录）→ 数据就绪后的第一个 CompositionTarget.Rendering。

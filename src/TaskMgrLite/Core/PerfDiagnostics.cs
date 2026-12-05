@@ -10,7 +10,7 @@ namespace TaskMgrLite.Core;
 /// 1. 原生结构体大小 / 关键偏移；
 /// 2. MetricsCollector 的首帧有效标志、第二帧速率与物理内存；
 /// 3. 预热后连续采样的托管分配必须为 0；
-/// 4. SMBIOS / DXGI 在无硬件环境下允许不可用，但不能抛异常。
+/// 4. SMBIOS / DXCore 在无硬件环境下允许不可用，但不能抛异常。
 /// </summary>
 public static class PerfDiagnostics
 {
@@ -117,7 +117,7 @@ public static class PerfDiagnostics
     {
         using var collector = new MetricsCollector();
 
-        // 首帧初始化 SMBIOS / DXGI / 网卡表，不计入稳态。
+        // 首帧初始化 SMBIOS / DXCore / 网卡表，不计入稳态。
         for (int i = 0; i < 4; i++)
         {
             collector.Sample();

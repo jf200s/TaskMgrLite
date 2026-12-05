@@ -12,6 +12,11 @@ logs/
 *.log
 run.log
 artifacts/
+# scripts/measure-startup.ps1 把每轮启动耗时写在仓库根目录
+startup-results.csv
+
+# 桌面自动化工具的输出（录屏、UIA dump），不属于本项目
+traces/
 
 # Visual Studio / Rider
 .vs/

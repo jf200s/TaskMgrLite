@@ -44,7 +44,6 @@ public static class UiStateStore
     public static string Save(UiState state, string? rootDir = null)
     {
         string root = ResolveRoot(rootDir);
-        Directory.CreateDirectory(root);
 
         UiState normalized = state.Normalize();
 
@@ -67,9 +66,16 @@ public static class UiStateStore
 
         try
         {
+            Directory.CreateDirectory(root);
             File.WriteAllText(tmp, JsonSerializer.Serialize(dto, JsonOptions), new UTF8Encoding(false));
             File.Move(tmp, path, overwrite: true);
             return path;
+        }
+        catch (Exception ex)
+        {
+            // 保存失败是否中断由调用方决定；这里只补上原因，且只记路径、不记状态内容。
+            Log.WriteLine($"[uistate] 保存失败 path={path} {Describe(ex)}");
+            throw;
         }
         finally
         {
@@ -77,9 +83,10 @@ public static class UiStateStore
             {
                 if (File.Exists(tmp)) File.Delete(tmp);
             }
-            catch
+            catch (Exception ex)
             {
-                // 临时文件清理失败不影响主流程
+                // 临时文件清理失败不影响主流程，但下次排查残留文件时需要知道原因。
+                Log.WriteLine($"[uistate] 临时文件清理失败 path={tmp} {Describe(ex)}");
             }
         }
     }
@@ -92,7 +99,10 @@ public static class UiStateStore
 
         string root = ResolveRoot(rootDir);
         if (!TryResolveUnderRoot(path, root, out string full))
+        {
+            Log.WriteLine($"[uistate] 拒绝读取根目录之外的路径 path={path}");
             return null;
+        }
 
         try
         {
@@ -102,6 +112,7 @@ public static class UiStateStore
 
             if (info.Length > MaxBytes)
             {
+                Log.WriteLine($"[uistate] 状态文件过大已丢弃 path={full} bytes={info.Length}");
                 TryDelete(full, root);
                 return null;
             }
@@ -109,8 +120,16 @@ public static class UiStateStore
             string json = File.ReadAllText(full, Encoding.UTF8);
             StateDto? dto = JsonSerializer.Deserialize<StateDto>(json, JsonOptions);
 
-            if (dto is null || dto.Version != Version)
+            if (dto is null)
             {
+                Log.WriteLine($"[uistate] 状态文件内容为空已丢弃 path={full}");
+                TryDelete(full, root);
+                return null;
+            }
+
+            if (dto.Version != Version)
+            {
+                Log.WriteLine($"[uistate] 版本不匹配已丢弃 path={full} version={dto.Version}");
                 TryDelete(full, root);
                 return null;
             }
@@ -122,6 +141,7 @@ public static class UiStateStore
             DateTime now = DateTime.UtcNow;
             if (now - saved > MaxAge || saved > now.AddMinutes(1))
             {
+                Log.WriteLine($"[uistate] 状态文件已过期已丢弃 path={full}");
                 TryDelete(full, root);
                 return null;
             }
@@ -167,8 +187,9 @@ public static class UiStateStore
             TryDelete(full, root);
             return state;
         }
-        catch
+        catch (Exception ex)
         {
+            Log.WriteLine($"[uistate] 读取失败 path={full} {Describe(ex)}");
             TryDelete(full, root);
             return null;
         }
@@ -179,7 +200,12 @@ public static class UiStateStore
     {
         string root = ResolveRoot(rootDir);
         if (!TryResolveUnderRoot(path, root, out string full))
+        {
+            // 空路径是正常调用（提权被取消时清理可空变量），不必记录。
+            if (!string.IsNullOrWhiteSpace(path))
+                Log.WriteLine($"[uistate] 拒绝删除根目录之外的路径 path={path}");
             return false;
+        }
 
         try
         {
@@ -187,11 +213,15 @@ public static class UiStateStore
                 File.Delete(full);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            Log.WriteLine($"[uistate] 删除失败 path={full} {Describe(ex)}");
             return false;
         }
     }
+
+    /// <summary>日志用的异常摘要：类型 + 消息足够定位，不写堆栈以免刷长日志。</summary>
+    private static string Describe(Exception ex) => $"{ex.GetType().Name}: {ex.Message}";
 
     private static string ResolveRoot(string? rootDir) =>
         Path.GetFullPath(rootDir ?? Path.Combine(Path.GetTempPath(), "TaskMgrLite"));

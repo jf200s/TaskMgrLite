@@ -5,18 +5,23 @@ on:
     branches: [main, TaskMgrLite-Plus]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   build-test:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '11.0.x'
 
@@ -34,7 +39,7 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "selftest failed with exit code $($p.ExitCode)" }
 
-      # 原生布局、首帧契约、稳态 0 分配、SMBIOS/DXGI 降级
+      # 原生布局、首帧契约、稳态 0 分配、SMBIOS/DXCore 降级
       - name: Perf contract
         shell: pwsh
         run: |
@@ -42,9 +47,25 @@ jobs:
           $p = Start-Process -FilePath $exe -ArgumentList '--diag-perf' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "perf diagnostics failed with exit code $($p.ExitCode)" }
 
+      # 读命令行、PID 复用保护、单杀与受控进程树杀
+      - name: Round 3 kernel path
+        shell: pwsh
+        run: |
+          $exe = "src/TaskMgrLite/bin/Release/net11.0-windows/TaskMgrLite.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '--diag-round3' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "round 3 diagnostics failed with exit code $($p.ExitCode)" }
+
+      # 真实路径与用户名读取、Explorer 参数校验、手动刷新唤醒
+      - name: Round 4 real data
+        shell: pwsh
+        run: |
+          $exe = "src/TaskMgrLite/bin/Release/net11.0-windows/TaskMgrLite.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList '--diag-round4' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "round 4 diagnostics failed with exit code $($p.ExitCode)" }
+
       - name: Upload run log on failure
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: run-log
           path: src/TaskMgrLite/bin/Release/net11.0-windows/logs/run.log

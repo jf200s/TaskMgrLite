@@ -1,9 +1,11 @@
-﻿using System.Runtime.InteropServices;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Windows;
 using System.Windows.Threading;
 using TaskMgrLite.Core;
+using TaskMgrLite.Diagnostics;
 using TaskMgrLite.ViewModels;
 
 namespace TaskMgrLite;
@@ -42,9 +44,16 @@ public partial class App : Application
         bool diagRound3 = HasFlag(e.Args, "--diag-round3");
         bool diagRound4 = HasFlag(e.Args, "--diag-round4");
         bool diagPerf = HasFlag(e.Args, "--diag-perf");
+        bool diagSearch = HasFlag(e.Args, "--diag-search");
+        bool diagSearchRestore = HasFlag(e.Args, "--diag-search-restore");
+        bool diagSearchEmpty = HasFlag(e.Args, "--diag-search-empty");
+        // empty 模式断言 0 行：没显式传 --diag-term= 时，默认词必须保证无匹配，不能沿用 svchost。
+        string diagTerm = GetOptionValue(e.Args, "--diag-term=")
+            ?? (diagSearchEmpty ? SearchScrollDiagnostics.NoMatchTerm : "svchost");
 
         // 只在诊断/统计模式接管控制台，--probe-exit 静默跑，避免污染测量输出
-        Log.Initialize(attachConsole: stats || selftest || diagRound3 || diagRound4 || diagPerf);
+        Log.Initialize(attachConsole: stats || selftest || diagRound3 || diagRound4 || diagPerf ||
+                                      diagSearch || diagSearchRestore || diagSearchEmpty);
 
         if (diagRound3)
         {
@@ -100,13 +109,29 @@ public partial class App : Application
         Log.WriteLine($"[boot] avx2={Avx2.IsSupported} avx512f={Avx512F.IsSupported} vector256={Vector256.IsHardwareAccelerated}");
 
         UiState? restore = null;
-        string? restorePath = GetOptionValue(e.Args, "--restore-ui=");
-        if (restorePath is not null)
+
+        if (diagSearchRestore)
         {
-            restore = UiStateStore.TryLoad(restorePath);
+            // 回归：用真实 UiStateStore 生成一份“UU + 平铺”的恢复状态，再走正常加载路径。
+            var seeded = new UiState(
+                diagTerm, ProcessViewMode.Flat, Array.Empty<ProcKey>(), DateTime.UtcNow,
+                SortKey: null, SortDirection: ListSortDirection.Ascending);
+            string seededPath = UiStateStore.Save(seeded);
+            restore = UiStateStore.TryLoad(seededPath);
             Log.WriteLine(restore is null
-                ? "[boot] restore-ui ignored"
-                : "[boot] restore-ui loaded");
+                ? "[boot] diag-search-restore seed failed"
+                : $"[boot] diag-search-restore seeded search={diagTerm}");
+        }
+        else
+        {
+            string? restorePath = GetOptionValue(e.Args, "--restore-ui=");
+            if (restorePath is not null)
+            {
+                restore = UiStateStore.TryLoad(restorePath);
+                Log.WriteLine(restore is null
+                    ? "[boot] restore-ui ignored"
+                    : "[boot] restore-ui loaded");
+            }
         }
 
         StartupProbe.Begin();
@@ -123,6 +148,12 @@ public partial class App : Application
         {
             StartupProbe.Mark("window-loaded");
             vm.Start();   // 真实模式下，数据就绪由第一份快照应用时标记
+
+            if (diagSearch || diagSearchRestore || diagSearchEmpty)
+            {
+                SearchScrollDiagnostics.Run(window, vm, diagSearchRestore, diagSearchEmpty, diagTerm);
+                return;
+            }
 
             // 等首帧渲染完再数一次可视化树里的行容器
             window.Dispatcher.BeginInvoke(

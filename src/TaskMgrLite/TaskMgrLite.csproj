@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -10,6 +10,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+    <!-- 发布门禁靠编译器而不是自觉：任何警告都会让 CI 与 release.ps1 的构建失败 -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 
     <AssemblyName>TaskMgrLite</AssemblyName>
     <RootNamespace>TaskMgrLite</RootNamespace>

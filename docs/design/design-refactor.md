@@ -110,7 +110,7 @@
 - `Core/CommandLineReader.cs`：GrowBuffer 先分配后释放。
 - `Core/SnapshotSlot.cs`：快照所有权。
 - `Core/ProcessEnumerator.cs`：HeaderSize/名称指针边界。
-- `Core/TreeModel.cs`：VisibleListSync 批量 Reset。
+- `Core/VisibleListSync.cs`：VisibleListSync 批量 Reset。
 - `ViewModels/BulkObservableCollection.cs`：ReplaceAll。
 - `ViewModels/MainViewModel.cs`：DiscardLatest、假数据防护、ReplaceAll 接入。
 - `Core/Log.cs` / `App.xaml.cs`：AutoFlush=false + Flush。

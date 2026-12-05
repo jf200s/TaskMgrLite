@@ -21,9 +21,6 @@ public sealed class PortSnapshot
         TimestampUtcTicks = timestampUtcTicks;
     }
 
-    public static PortSnapshot Empty { get; } =
-        new(Array.Empty<PortEntry>(), PortQueryStatus.NoData, 0, 0);
-
     /// <summary>只读使用。生产后不再修改。</summary>
     public PortEntry[] Entries { get; }
 
