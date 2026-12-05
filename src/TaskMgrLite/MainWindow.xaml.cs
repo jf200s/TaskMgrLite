@@ -41,6 +41,8 @@ public partial class MainWindow : Window
             ScrollViewer.ScrollChangedEvent,
             new ScrollChangedEventHandler(OnListScrollChanged));
 
+        // Home/End、PageUp/PageDown、type-ahead 键盘导航接线见 ProcessListKeyboardNavigation.cs。
+        _ = new Views.ProcessListKeyboardNavigation(ProcessList);
         // DataContext 由 App 在构造之后赋值，这里跟随它挂/摘过滤事件。
         DataContextChanged += (_, e) =>
         {
