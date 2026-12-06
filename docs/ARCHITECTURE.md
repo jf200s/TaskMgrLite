@@ -4,7 +4,7 @@
 
 ## 1. 总览
 
-TaskMgrLite 是单项目、零 NuGet 依赖的 WPF 桌面程序（`net11.0-windows`）。结构上是**分层 MVVM 加三条互不共享的采集管线**：
+TaskMgrLite 是零 NuGet 依赖的 WPF 桌面程序（`net11.0-windows`），由 `TaskMgrLite`（WPF 应用）、`TaskMgrLite.Core`（纯逻辑类库）和 `tests\TaskMgrLite.Tests`（自检与诊断 runner）三个工程组成，解决方案为 `TaskMgrLite.sln`。结构上是**分层 MVVM 加三条互不共享的采集管线**：
 
 ```
 MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM 外观）
@@ -26,7 +26,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 - **分层方向**：`App` / `MainWindow` → `Views` → `ViewModels` → `Core` → `Interop` → Win32 / ntdll。外层可以引用内层，`Core/` 不得出现任何 UI 类型（见 §12）。`Diagnostics/` 是横切的一层，不在这条链上（见 §2）。
 - **线程**：后台只产出帧或读取结果，集合变更和状态修改全部在 UI 线程。进程和性能各有一个专用线程；端口是线程池上的单飞 async 循环；懒加载和结束进程各走自己的后台线程或 `Task.Run`。
 - **身份**：进程视图里跨帧引用进程一律用 `ProcKey = (Pid, CreateTime)`，不用裸 PID。端口管线是例外，它的 Key 里只有 PID（§9）。
-- **构造**：没有 DI 容器，对象图全部手动 `new`；没有 `.sln`，CI 直接构建 `src/TaskMgrLite/TaskMgrLite.csproj`。
+- **构造**：没有 DI 容器，对象图全部手动 `new`；CI 按 `TaskMgrLite.Core` → `TaskMgrLite` → `tests\TaskMgrLite.Tests` 的顺序构建，测试工程通过 `ProjectReference` 间接引用 Core 类库。
 
 ## 2. 目录与职责
 
@@ -36,8 +36,9 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 | `MainWindow.xaml(.cs)` | 外壳与进程视图：导航、分区切换、列头排序、右键菜单、Toast、DWM 外观 | `MainWindow` |
 | `Views/` | 网络端口、性能两个 `UserControl`，以及共用的列头排序键 | `NetworkView`、`PerformanceView`、`SortHeaderInfo` |
 | `ViewModels/` | UI 线程上的编排与状态 | 见下表 |
-| `Core/` | 纯逻辑与原生数据读取，不引用 UI 类型（`SelfTest*.cs` 例外，见 §12），可脱离窗口运行 | 见下表 |
-| `Interop/` | P/Invoke 声明、结构体和偏移常量（`internal`） | `NativeMethods`、`PortNative`、`MetricsNative`、`DxCoreNative` |
+| `src/TaskMgrLite.Core/` | 纯逻辑与原生数据读取的类库工程，不引用 UI 类型，可脱离窗口运行；`Interop/` 也在这里 | 见下表 |
+| `Core/`（应用内） | 只剩 `ElevationHelper`：需要以新参数重启应用，属于应用生命周期 | `ElevationHelper` |
+| `src/TaskMgrLite.Core/Interop/` | P/Invoke 声明、结构体和偏移常量（`internal`） | `NativeMethods`、`PortNative`、`MetricsNative`、`DxCoreNative` |
 | `Diagnostics/` | 启动打点；搜索滚动的真实窗口回归。横切的一层：可以引用 `ViewModels`，反过来只有 `StartupProbe` 的静态打点被 `MainViewModel` 调用 | `StartupProbe`、`SearchScrollDiagnostics` |
 | `Themes/`、`Converters/` | 暗色样式与共享的 `SortHeaderTemplate`；排序箭头转换器 | `SortArrowConverter` |
 
@@ -58,7 +59,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 
 `ProcessRowTable` 属于 `ViewModels/` 而不是 `Core/`：它持有行对象，而 `Core/` 不能引用 `ViewModels/`。树和可见行的纯计算因此全部放在 `Core/`，通过 `ProcKey`、`NodeRef` 和 `NodeOrderValues` 与行表交接。
 
-仓库根下另有 `scripts/`（构建、检查、发布、UIA 回归）、`tools/ShellMcp`（独立的最小 stdio MCP server）和 `docs/`。`artifacts/`、`traces/` 是测试证据，不是源码。
+仓库根下是 `TaskMgrLite.sln`，另有 `scripts/`（构建、检查、发布、UIA 回归）、`tools/ShellMcp`（独立的最小 stdio MCP server）和 `docs/`。`artifacts/`、`traces/` 是测试证据，不是源码。
 
 ## 3. 启动与运行模式
 
@@ -250,13 +251,13 @@ UI 线程 DispatcherTimer（1Hz，Background 优先级）
 
 ## 12. 约束与守卫
 
-- **`Core/` 不得引用 UI 类型**：`System.Windows*`、`System.Xaml`、`TaskMgrLite.ViewModels`、`TaskMgrLite.Views`、`MainWindow`、`App`。`--selftest` 里的 `SelfTest.Architecture` 用反射检查 `TaskMgrLite.Core.*` 类型的基类、接口、字段、属性、事件、构造参数和方法签名（含泛型实参），`SelfTest*` 自身豁免。方法体里的局部变量不在检查范围内。守卫也不覆盖 `TaskMgrLite.Diagnostics`，而它引用了 UI 类型，所以 `Core/` 不引用 `Diagnostics/` 目前只是人工约定。
-- **纯逻辑放 `Core/`，UI 只做绑定、Diff 和调度。** 新增的采集、缓存、数据转换应当能在不建窗口的情况下被 `--selftest` 覆盖。
+- **Core 类库不得引用 UI 类型**：`src/TaskMgrLite.Core/` 里不能出现 `System.Windows*`、`System.Xaml`、`TaskMgrLite.ViewModels`、`TaskMgrLite.Views`、`MainWindow`、`App`。`--selftest` 里的 `SelfTest.Architecture` 用反射检查 `TaskMgrLite.Core.*` 类型的基类、接口、字段、属性、事件、构造参数和方法签名（含泛型实参），`SelfTest*` 自身豁免；它目前只扫描测试程序集，Core 类库程序集还没接进反射扫描，暂时靠人工约定。方法体里的局部变量不在检查范围内。守卫也不覆盖 `TaskMgrLite.Diagnostics`，而它引用了 UI 类型，所以 Core 不引用 `Diagnostics/` 目前只是人工约定。
+- **纯逻辑放 `src/TaskMgrLite.Core/`，UI 只做绑定、Diff 和调度。** 新增的采集、缓存、数据转换应当能在不建窗口的情况下被 `--selftest` 覆盖。
 - **code-behind 只做事件接线是规范，现状有例外。** `MainWindow.xaml.cs` 还承载了分区切换、结束进程的 Toast 编排、剪贴板和 Explorer 调用、列头排序键解析、可视区命令行扫描、搜索后滚回顶部、提权成功后退出当前实例、树形的 Left / Right 键盘、DWM 外观。这些逻辑不在 VM 里，`--selftest` 覆盖不到。
 - **假数据模式不把虚构的 PID 交给任何原生接口。** `--fake` 下 `RowDetailsLoader` 短路，`KillAsync` 返回 `NotSupported`。性能页靠 `ShowUnavailable` 置一次性闩锁拦住激活，而且必须先于宿主容器变可见调用，否则视图的可见性回调会起一个真实采集器。唯一的例外是 `--stats --fake` 下为自身资源采样做的一次真实枚举。
 - **文件规模**由 `scripts/check-file-size.ps1` 强制，规则见 `CODE_STANDARDS.md`。`MainViewModel.cs` 在基线上顶格，任何净增行都会让 CI 失败，只能先抽出一块职责。
-- **CI**（`.github/workflows/ci.yml`）依次跑文件规模检查、构建、`--selftest`、`--diag-perf`、`--diag-round3`、`--diag-round4`。UIA 回归不在 CI 里，只在本地 `scripts/check.ps1 -Ui` 和发布脚本里跑。
-- **自检用例**的唯一来源是 `Core/SelfTest.cs` 的注册列表，按领域拆在 `SelfTest.*.cs`，文档不手写条数。性能采集的硬契约不在自检里，在 `--diag-perf` 的 `PerfDiagnostics`。
+- **CI**（`.github/workflows/ci.yml`）依次跑文件规模检查，构建 `TaskMgrLite.Core`、`TaskMgrLite` 和测试工程，再跑 `--selftest`、`--diag-perf`、`--diag-round3`、`--diag-round4`。UIA 回归不在 CI 里，只在本地 `scripts/check.ps1 -Ui` 和发布脚本里跑。
+- **自检用例**的唯一来源是 `tests\TaskMgrLite.Tests/SelfTest.cs` 的注册列表，按领域拆在 `SelfTest.*.cs`，文档不手写条数。性能采集的硬契约不在自检里，在 `--diag-perf` 的 `PerfDiagnostics`。
 
 ## 13. 常见改动落在哪里
 
@@ -266,7 +267,7 @@ UI 线程 DispatcherTimer（1Hz，Background 优先级）
 | 性能页加一个指标 | 新建 Reader（参考 `SystemDiskReader`）→ `MetricsSnapshot` 加字段和对应的 `Valid` → `MetricsCollector.Sample` 读取 → `PerformanceViewModel` 加历史数组和点集 → `PerformanceView.xaml` 加 `Polyline`。XAML 里的 `Polyline` 没有点集绑定，必须在 `PerformanceView.AttachPoints` 里挂上，否则折线是空白的。Reader 若是 `IDisposable`，要加进 `MetricsCollector.Dispose` |
 | 端口表加字段 | `PortNative` 只给行宽，字段偏移是 `PortReader` 读行代码里的字面量，两者必须一起改。`PortKey` 只放稳定的身份字段，状态类的字段不进 `PortKey`，否则每帧变成删除再插入 |
 | 加一个后台数据视图 | 照端口视图：`Views/` 加 `UserControl`，VM 提供 `Activate` / `Deactivate`，帧带回 UI 线程时丢弃过期帧，`MainWindow` 加导航项和宿主容器 |
-| 加纯逻辑 | 放 `Core/`，在对应领域的 `SelfTest.*.cs` 注册用例 |
+| 加纯逻辑 | 放 `src/TaskMgrLite.Core/`，在 `tests\TaskMgrLite.Tests` 对应领域的 `SelfTest.*.cs` 注册用例 |
 | 改采集、树或快照所有权 | 先看 §5、§6 的不变量。树和快照所有权有 `SelfTest.Tree*.cs`、`SelfTest.Snapshot.cs` 的用例；采集节拍、单飞和背压没有任何自检 |
 
 ## 14. 已知限制与演进方向

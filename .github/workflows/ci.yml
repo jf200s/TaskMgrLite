@@ -43,6 +43,10 @@ jobs:
         shell: pwsh
         run: ./scripts/check-file-size.ps1
 
+      - name: Build core
+        shell: pwsh
+        run: dotnet build src/TaskMgrLite.Core/TaskMgrLite.Core.csproj -c Release -v minimal
+
       - name: Build app
         shell: pwsh
         run: dotnet build src/TaskMgrLite/TaskMgrLite.csproj -c Release -v minimal
@@ -93,6 +97,10 @@ jobs:
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '11.0.x'
+
+      - name: Build core
+        shell: pwsh
+        run: dotnet build src/TaskMgrLite.Core/TaskMgrLite.Core.csproj -c Release -v minimal
 
       - name: Build app
         shell: pwsh

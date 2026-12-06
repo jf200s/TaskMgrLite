@@ -53,8 +53,8 @@
   1. 测试套件按领域物理拆分（`SelfTest.Tree.cs` 等）；
   2. 极强耦合、无法独立成类型的实现细节，且文件名必须是 `Type.Part.cs`。
 - UI 代码：一个 `UserControl` 一个视图文件；共享样式放 `Themes/`；code-behind 只做控件事件接线，不写数据逻辑。
-- 纯逻辑优先放 `Core/`，可被测试工程覆盖；UI 只做绑定、Diff 和调度。
-- `Core/` 不得引用 UI 类型（`System.Windows*`、`System.Xaml`、`ViewModels/`、`Views/`、`MainWindow`、`App`），由测试工程 `--selftest` 的反射检查守卫（`SelfTest.Architecture.cs`）。
+- 纯逻辑优先放 `src/TaskMgrLite.Core/`，可被测试工程覆盖；UI 只做绑定、Diff 和调度。
+- `src/TaskMgrLite.Core/` 不得引用 UI 类型（`System.Windows*`、`System.Xaml`、`ViewModels/`、`Views/`、`MainWindow`、`App`），由测试工程 `--selftest` 的反射检查守卫（`SelfTest.Architecture.cs`）。
 - 文件数量本身不是目标：职责清楚时多几个文件可以接受，但不要为了“一类型一文件”拆出只有几行的文件；也不以“少几个文件”为目标。
 
 ## 精简规则
@@ -79,7 +79,7 @@
 手动查看当前最大文件：
 
 ```powershell
-Get-ChildItem src\TaskMgrLite -Recurse -File -Include *.cs,*.xaml |
+Get-ChildItem src -Recurse -File -Include *.cs,*.xaml |
   Where-Object { $_.FullName -notmatch '\\(bin|obj)\\' } |
   ForEach-Object {
     [pscustomobject]@{

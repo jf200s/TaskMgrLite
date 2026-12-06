@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- Win32 / DXCore interop uses pointer arithmetic and stackalloc. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The WPF app still hosts a few UI services and reads NativeMethods directly;
+         the test project reads MetricsNative / ParseInto internals. -->
+    <InternalsVisibleTo Include="TaskMgrLite" />
+    <InternalsVisibleTo Include="TaskMgrLite.Tests" />
+  </ItemGroup>
+
+</Project>

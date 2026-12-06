@@ -87,15 +87,16 @@ D:\path\to\TaskMgrLite.exe
 
 ```powershell
 $tests = '.\tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Tests.exe'
-& $tests --selftest      # 72 个纯逻辑用例
+& $tests --selftest      # 纯逻辑自检，清单见 SelfTest.cs 注册列表
 & $tests --diag-round3   # 命令行读取、PID 复用保护、受控进程树杀
 & $tests --diag-round4   # 全路径/用户名读取、Explorer 参数校验、刷新唤醒
 & $tests --diag-perf     # 原生布局、帧契约、稳态零分配、SMBIOS/DXCore 降级
+& $tests --diag-bench    # VisibleListSync 5000 节点延迟与分配压测
 ```
 
 主程序不再包含这些入口：`TaskMgrLite.exe --selftest` 等旧参数会提示迁移并以退出码 2 结束。
 
-CI 的必过任务只执行文件规模检查、主程序和测试工程构建以及 `--selftest`；三个诊断参数依赖真实性能与系统信息，在 Actions 里通过 `workflow_dispatch` 手动触发。
+CI 的必过任务只执行文件规模检查、主程序和测试工程构建以及 `--selftest`；四个诊断参数依赖真实性能与系统信息，在 Actions 里通过 `workflow_dispatch` 手动触发。
 
 ## 使用说明
 
@@ -169,8 +170,9 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 .\scripts\release.ps1 -SkipTests -AllowDirty
 ```
 
-测试工程只有一个控制台工程 `tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj`，通过
-`InternalsVisibleTo` 访问主程序的内部实现；用例与断言是仓库自带的，不引入任何 NuGet 包。
+不依赖 WPF 的采集/解析代码在 `src\TaskMgrLite.Core` 类库，主程序通过 `ProjectReference` 引用；
+测试工程只有一个控制台工程 `tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj`，当前仍引用主程序，通过
+`InternalsVisibleTo` 访问主程序和类库的内部实现；用例与断言是仓库自带的，不引入任何 NuGet 包。
 它和主程序一样只支持 Windows x64，构建/运行需要 .NET 11 SDK（含 Desktop Runtime）。
 `build.ps1` 只把主程序 publish 到 `publish\`，测试产物留在 `tests\...\bin\`，不会进入发布包。
 
