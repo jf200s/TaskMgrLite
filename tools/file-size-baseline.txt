@@ -1,5 +1,4 @@
 # File-size ratchet for existing oversized files.
 # Format: relative/path=current max lines
 # These files may only shrink. Remove an entry once it is under the hard limit.
-src/TaskMgrLite/ViewModels/MainViewModel.cs=976
-tests/TaskMgrLite.Tests/SelfTest.Tree.cs=831
+src/TaskMgrLite/ViewModels/MainViewModel.cs=723

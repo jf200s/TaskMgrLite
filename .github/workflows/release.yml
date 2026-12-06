@@ -8,32 +8,48 @@ on:
 permissions:
   contents: write
 
+# 同一时间只允许一个发布任务；新 tag 排队而不是取消正在进行的发布。
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0   # git describe needs the previous tag for the compare link
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '11.0.x'
 
+      # 发布 job 自己也要是完整门禁：不依赖 CI 先跑过。
+      - name: File size guard
+        shell: pwsh
+        run: ./scripts/check-file-size.ps1
+
       - name: Build release package
         shell: pwsh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          $tag = $env:RELEASE_TAG
+          $version = $tag.TrimStart('v')
           ./scripts/release.ps1 -Version $version
 
       - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          $version = "${{ github.ref_name }}".TrimStart('v')
+          $tag = $env:RELEASE_TAG
+          $version = $tag.TrimStart('v')
           $zip = "dist/TaskMgrLite-win-x64-$version.zip"
           $sha = "$zip.sha256"
           if (-not (Test-Path $zip)) { throw "missing $zip" }
@@ -47,10 +63,10 @@ jobs:
           if (-not $m.Success) { throw "CHANGELOG.md has no section for $version" }
 
           $notes = $m.Groups[1].Value.Trim()
-          $prev = git describe --tags --abbrev=0 "${{ github.ref_name }}^" 2>$null
+          $prev = git describe --tags --abbrev=0 "$tag^" 2>$null
           if ($LASTEXITCODE -eq 0 -and $prev) {
-              $notes += "`n`n**Full Changelog**: https://github.com/${{ github.repository }}/compare/$prev...${{ github.ref_name }}"
+              $notes += "`n`n**Full Changelog**: https://github.com/$env:GITHUB_REPOSITORY/compare/$prev...$tag"
           }
           $notes | Set-Content release-notes.md -Encoding utf8NoBOM
 
-          gh release create "${{ github.ref_name }}" $zip $sha --title "TaskMgrLite $version" --notes-file release-notes.md --verify-tag
+          gh release create $tag $zip $sha --title "TaskMgrLite $version" --notes-file release-notes.md --verify-tag

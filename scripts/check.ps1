@@ -58,6 +58,19 @@ if ($Ui) {
     Write-Host "`n== ui context menu ==" -ForegroundColor Cyan
     & (Join-Path $PSScriptRoot 'test-context-menu.ps1') -Exe $exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host "`n== ui network view ==" -ForegroundColor Cyan
+    & (Join-Path $PSScriptRoot 'test-network-view.ps1') -Exe $exe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    # The search diagnostics open a real window, so they stay behind -Ui.
+    foreach ($searchDiag in @('--diag-search', '--diag-search-restore', '--diag-search-empty')) {
+        Write-Host "`n== $searchDiag ==" -ForegroundColor Cyan
+        $p = Start-Process -FilePath $exe -ArgumentList $searchDiag -Wait -PassThru
+        $code = $p.ExitCode
+        Write-Host "$searchDiag exit=$code"
+        if ($code -ne 0) { exit $code }
+    }
 }
 
 if ($StartupRuns -gt 0) {
@@ -68,14 +81,20 @@ if ($StartupRuns -gt 0) {
         Remove-Item $log -ErrorAction SilentlyContinue
         Start-Process -FilePath $exe -ArgumentList '--probe-exit','--real' -Wait | Out-Null
 
-        $m = Select-String $log -Pattern 'first-frame-ms=([0-9.]+)' -ErrorAction SilentlyContinue |
-             Select-Object -First 1
+        # A missing log or a missing sample used to end in == OK == anyway,
+        # which hid a broken --probe-exit; fail instead so the gate means something.
+        $m = $null
+        if (Test-Path $log) {
+            $m = Select-String $log -Pattern 'first-frame-ms=([0-9.]+)' -ErrorAction SilentlyContinue |
+                 Select-Object -First 1
+        }
 
         if ($m) {
             Write-Host ("startup {0}: {1:F0} ms" -f $i, [double]$m.Matches[0].Groups[1].Value)
         }
         else {
-            Write-Warning "startup ${i}: no result"
+            Write-Warning "startup ${i}: no first-frame-ms in $log"
+            exit 1
         }
     }
 }

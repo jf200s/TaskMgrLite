@@ -36,7 +36,7 @@ public static partial class SelfTest
 
             UiState restored = loaded.Value;
             EqualText("svchost", restored.SearchText, "search restored");
-            Equal((int)ProcessViewMode.Flat, (int)restored.ViewMode, "search forces flat");
+            Equal((int)ProcessViewMode.Tree, (int)restored.ViewMode, "search keeps tree");
             Equal(2, restored.Collapsed.Length, "collapsed count");
             True(restored.Collapsed[0].Equals(new ProcKey(10, 100)), "first key");
             EqualText("Pid", restored.SortKey!, "sort key restored");
@@ -199,7 +199,20 @@ public static partial class SelfTest
             "new restore quoted");
     }
 
-    private static void UiStateNormalizeForcesFlat()
+    private static void ProcessIdentityReadsOwnCreateTime()
+    {
+        uint selfPid = (uint)Environment.ProcessId;
+
+        True(ProcessIdentity.TryGetLiveCreateTime(selfPid, out long createTime),
+            "self pid create time query succeeds");
+        True(createTime > 0, "create time is a positive FILETIME tick count");
+
+        True(!ProcessIdentity.TryGetLiveCreateTime(0, out _), "idle pid rejected");
+        True(!ProcessIdentity.TryGetLiveCreateTime(4, out _), "system pid rejected");
+    }
+
+
+    private static void UiStateNormalizeKeepsMode()
     {
         UiState searched = new UiState(
             "svchost",
@@ -207,15 +220,15 @@ public static partial class SelfTest
             Array.Empty<ProcKey>(),
             DateTime.UtcNow).Normalize();
 
-        Equal((int)ProcessViewMode.Flat, (int)searched.ViewMode, "search forces flat");
+        Equal((int)ProcessViewMode.Tree, (int)searched.ViewMode, "search keeps tree");
 
         UiState empty = new UiState(
             "",
-            ProcessViewMode.Tree,
+            ProcessViewMode.Flat,
             Array.Empty<ProcKey>(),
             DateTime.UtcNow).Normalize();
 
-        Equal((int)ProcessViewMode.Tree, (int)empty.ViewMode, "empty keeps tree");
+        Equal((int)ProcessViewMode.Flat, (int)empty.ViewMode, "empty keeps flat");
     }
 
     private static void SortNextFlipsSameKey()
@@ -273,13 +286,11 @@ public static partial class SelfTest
     {
         SortState none = SortState.Empty;
         True(!none.ShouldApply(ProcessViewMode.Flat), "empty has nothing to apply");
-        True(!none.IsSuspended(ProcessViewMode.Tree), "empty has nothing to suspend");
+        True(!none.ShouldApply(ProcessViewMode.Tree), "empty has nothing to apply in tree");
 
         SortState sorted = none.Next("Pid");
-        True(!sorted.ShouldApply(ProcessViewMode.Tree), "tree suspends sort");
-        True(sorted.IsSuspended(ProcessViewMode.Tree), "tree reports suspension");
+        True(!sorted.ShouldApply(ProcessViewMode.Tree), "tree never hands its sort to the view");
         True(sorted.ShouldApply(ProcessViewMode.Flat), "flat applies sort");
-        True(!sorted.IsSuspended(ProcessViewMode.Flat), "flat is not suspended");
 
         True(SortState.NormalizeKey("Pid") is not null, "known key kept");
         True(SortState.NormalizeKey("Bogus") is null, "unknown key rejected");

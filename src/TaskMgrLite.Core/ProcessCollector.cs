@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 
 namespace TaskMgrLite.Core;
 
@@ -41,6 +41,7 @@ public sealed class ProcessCollector : IDisposable
     private long _lastTimestamp;
     private bool _hasLastTimestamp;
     private int _tick;
+    private EnumFailureLogPolicy _enumFailureLog;
     private volatile bool _disposed;
 
     public ProcessCollector(bool logStats = false)
@@ -152,11 +153,20 @@ public sealed class ProcessCollector : IDisposable
 
         if (!_enumerator.SampleRaw(out RawProcessEntry[] raw, out int count, out uint status))
         {
+            // 枚举失败会让列表直接变空，正常运行（不带 --stats）也必须能查到原因。
+            // 1Hz 热路径不能刷屏：首次立即记一条，持续失败由策略压到 10 秒一条。
+            if (_enumFailureLog.ShouldLogFailure(Environment.TickCount64))
+                Log.WriteLine($"[collector] 枚举失败 ntstatus=0x{status:X8}");
+
             if (_logStats)
                 Log.WriteLine($"[enum] ntstatus=0x{status:X8} 采样失败");
 
             return ProcessSnapshot.Empty;
         }
+
+        // 从失败里恢复只记一条，避免每帧都写日志。
+        if (_enumFailureLog.OnSuccess())
+            Log.WriteLine("[collector] 枚举恢复");
 
         int tick = ++_tick;
         ProcessSample[] buffer = Rent(count);
@@ -270,6 +280,15 @@ public sealed class ProcessCollector : IDisposable
         _disposed = true;
 
         _stop.Set();
+
+        // Join(2000) 原来在调用方线程（通常是关闭窗口时的 UI 线程）同步执行；采集
+        // 线程卡在原生调用或回调里会让 UI 卡住最多 2 秒。真正的等待/释放挪到独立
+        // 线程，Dispose() 立即返回；超时放弃释放的既有安全策略不变。
+        new Thread(FinishDispose) { IsBackground = true, Name = "TaskMgrLite.CollectorDispose" }.Start();
+    }
+
+    private void FinishDispose()
+    {
         if (_thread.IsAlive) _thread.Join(2000);
 
         // Join 超时说明采集线程仍可能在使用 _enumerator 的非托管缓冲和
@@ -296,6 +315,46 @@ public sealed class ProcessCollector : IDisposable
     {
         if (!workerExited) return false;
         dispose();
+        return true;
+    }
+}
+
+/// <summary>
+/// 枚举失败日志的节流决策：首次失败立即记录，持续失败最多每 10 秒一条，
+/// 恢复时由 OnSuccess 返回一次 true。抽成独立结构体便于自检覆盖时间窗口，
+/// 采集线程是唯一使用者，不需要加锁。
+/// </summary>
+internal struct EnumFailureLogPolicy
+{
+    internal const long RepeatIntervalMs = 10_000;
+
+    private bool _failing;
+    private long _lastLogMs;
+
+    public bool IsFailing => _failing;
+
+    /// <summary>本次失败是否需要写日志。nowMs 用 Environment.TickCount64 这类单调毫秒。</summary>
+    public bool ShouldLogFailure(long nowMs)
+    {
+        if (!_failing)
+        {
+            _failing = true;
+            _lastLogMs = nowMs;
+            return true;
+        }
+
+        if (nowMs - _lastLogMs < RepeatIntervalMs)
+            return false;
+
+        _lastLogMs = nowMs;
+        return true;
+    }
+
+    /// <summary>成功采到一帧后调用；从失败状态恢复时返回 true（需要记录一次恢复）。</summary>
+    public bool OnSuccess()
+    {
+        if (!_failing) return false;
+        _failing = false;
         return true;
     }
 }

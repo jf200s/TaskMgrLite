@@ -1,10 +1,16 @@
 # TaskMgrLite 性能监控 API 选型报告
 
-> 适用分支：`my-project-2`　技术栈：C# / .NET 11 / WPF　系统基线：Windows 10 1709+ / Windows 11 x64
+> **已被取代：GPU 部分（0.1.05，2026-11-27）**
+>
+> 本文 §0 和 §6 的结论——“DXGI 做不了 GPU 占用率、v1 占用率显示 N/A、只能做本进程显存”——已不再成立。0.1.05 把 GPU 采集整体迁到 DXCore，实现了全系统 GPU 引擎占用率和全系统专用显存，详见 [CHANGELOG.md](../CHANGELOG.md) 的 `[0.1.05]` 段和 `src/TaskMgrLite/Core/DxCoreGpuMonitor.cs`。
+>
+> 正文保留为 2026-11-26 的选型调研记录，不做改写；除 GPU 外的选型结论仍与当前实现一致。
+>
+> 文档性质：历史决策记录，已被取代。技术栈：C# / .NET 11 / WPF　系统基线：Windows 10 1709+ / Windows 11 x64
 >
 > 硬约束：不引入 PDH、不引入 WMI、不引入第三方图表库；CPU 以 `GetSystemTimes` 的内核真值为准；1 Hz 采样。
 >
-> 日期：2026-11-26
+> 日期：2026-11-26。原文的“适用分支：`my-project-2`”已失效——该分支不存在，仓库现为 `main` / `TaskMgrLite-Plus`。
 
 ## 0. 结论
 

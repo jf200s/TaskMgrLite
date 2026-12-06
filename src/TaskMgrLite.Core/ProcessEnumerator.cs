@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using TaskMgrLite.Interop;
 
 namespace TaskMgrLite.Core;
@@ -69,8 +69,6 @@ public sealed unsafe class ProcessEnumerator : IDisposable
         _buffer = Marshal.AllocHGlobal(_capacity);
     }
 
-    public uint LastNtStatus { get; private set; }
-    public int LastReturnLength { get; private set; }
     public int Capacity => _capacity;
 
     /// <summary>
@@ -81,7 +79,6 @@ public sealed unsafe class ProcessEnumerator : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         status = QueryWithRetry();
-        LastNtStatus = status;
 
         if (status != NativeMethods.STATUS_SUCCESS)
         {
@@ -106,8 +103,6 @@ public sealed unsafe class ProcessEnumerator : IDisposable
                 _buffer,
                 _capacity,
                 out int returnLength);
-
-            LastReturnLength = returnLength;
 
             if (status == NativeMethods.STATUS_SUCCESS)
                 return status;
