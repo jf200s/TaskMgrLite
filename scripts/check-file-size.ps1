@@ -18,6 +18,11 @@ function Get-HardLimit([string]$relativePath) {
         return 600
     }
     if ($relativePath -match '^src/.*\.xaml$') { return 500 }
+    if ($relativePath -match '^tests/.*\.cs$') {
+        $fileName = $relativePath.Substring($relativePath.LastIndexOf('/') + 1)
+        if ($fileName -like 'SelfTest*.cs') { return 800 }
+        return 600
+    }
     if ($relativePath -match '^scripts/.*\.ps1$') { return 600 }
     if ($relativePath -match '^tools/.*\.cs$') { return 600 }
     if ($relativePath -match '^(README|CHANGELOG|BACKLOG)\.md$') { return 600 }
@@ -41,6 +46,9 @@ $seenBaseline = @{}
 $files = New-Object System.Collections.Generic.List[System.IO.FileInfo]
 Get-ChildItem (Join-Path $root 'src\TaskMgrLite') -Recurse -File | Where-Object {
     $_.FullName -notmatch '\\(bin|obj)\\' -and $_.Extension -in '.cs', '.xaml'
+} | ForEach-Object { $files.Add($_) }
+Get-ChildItem (Join-Path $root 'tests') -Recurse -File | Where-Object {
+    $_.FullName -notmatch '\\(bin|obj)\\' -and $_.Extension -eq '.cs'
 } | ForEach-Object { $files.Add($_) }
 Get-ChildItem (Join-Path $root 'scripts') -Recurse -File -Filter '*.ps1' |
     ForEach-Object { $files.Add($_) }

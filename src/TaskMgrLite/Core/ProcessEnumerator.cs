@@ -138,7 +138,7 @@ public sealed unsafe class ProcessEnumerator : IDisposable
     ///   - 当前 entry 的完整 HeaderSize 在缓冲区内；
     ///   - NextEntryOffset 要么是 0，要么不小于 HeaderSize；
     ///   - ImageName.Buffer 和 ImageName.Length 落在缓冲区内。
-    /// internal + 显式 buffer/capacity 便于 selftest 构造畸形缓冲。
+    /// internal + 显式 buffer/capacity 便于测试工程构造畸形缓冲。
     /// </summary>
     internal static unsafe int ParseInto(
         IntPtr buffer,

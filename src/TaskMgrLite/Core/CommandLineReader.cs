@@ -130,7 +130,7 @@ public sealed unsafe class CommandLineReader : IDisposable
     ///   +0  USHORT Length（字节数）
     ///   +2  USHORT MaximumLength
     ///   +8  PWSTR  Buffer（指向同一块返回缓冲区内部）
-    /// 这个方法是 internal 的，SelfTest 会构造一块假缓冲区验证布局。
+    /// 这个方法是 internal 的，测试工程会构造一块假缓冲区验证布局。
     /// </summary>
     internal static string? ParseUnicodeString(IntPtr buffer, int bufferLength)
     {
@@ -196,7 +196,7 @@ public sealed unsafe class CommandLineReader : IDisposable
     /// <summary>
     /// 先分配成功，再替换指针并释放旧缓冲。
     /// Alloc 抛 OOM 时 buffer/capacity 保持原值，绝不能先 Free 再 Alloc 留下悬空指针。
-    /// internal 便于 selftest 注入会抛异常的 allocator。
+    /// internal 便于测试工程 注入会抛异常的 allocator。
     /// </summary>
     internal static void GrowBuffer(
         ref IntPtr buffer,

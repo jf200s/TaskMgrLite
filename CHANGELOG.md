@@ -47,6 +47,17 @@
 - `release.ps1 -Version 0.1.05 -Ui`：publish、自检、三个 diag、三个 UIA 脚本、三个搜索诊断全部通过；打包 261 个文件（zip 60.1MB），包内无 PDB / XML / 日志。
 - 未验证：UAC 提权重启流程（`ElevationHelper` 改为由界面层负责退出当前实例）无法自动化，需要手动点一次确认；两个 GitHub 工作流只做了语法检查，没有真实触发。
 
+## [Unreleased]
+
+### 变更
+
+- 测试与诊断代码拆分为独立控制台工程 `tests/TaskMgrLite.Tests`：自带断言 runner，保持零 NuGet 依赖，不进入发布包。
+- 发布 exe 移除 `--selftest` / `--diag-perf` / `--diag-round3` / `--diag-round4` 实现；保留同名参数检测，命中时提示迁移并以退出码 2 结束。
+- `build.ps1` / `check.ps1` / `release.ps1` 与 CI 改为构建并运行测试工程 exe，日志路径同步调整。
+- CI 必过任务只执行文件规模检查、主程序/测试工程构建与 `--selftest`；`--diag-perf` / `--diag-round3` / `--diag-round4` 改为 `workflow_dispatch` 手动触发，失败时上传主程序与测试工程日志。
+- 测试工程通过 `InternalsVisibleTo` 访问主程序内部实现；`--diag-round4` 的自路径断言改为匹配当前测试宿主。
+- `check-file-size.ps1` 纳入 `tests/**/*.cs`，`SelfTest.Tree.cs` 的棘轮基线随文件迁移。
+
 ## [0.1.05] - 2026-11-27
 
 ### 变更

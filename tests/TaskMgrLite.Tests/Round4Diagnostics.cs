@@ -39,8 +39,13 @@ public static class Round4Diagnostics
             throw new Exception($"path status={result.PathStatus}, path={result.ImagePath}");
         }
 
-        if (!result.ImagePath!.EndsWith("TaskMgrLite.exe", StringComparison.OrdinalIgnoreCase))
-            throw new Exception($"unexpected path: {result.ImagePath}");
+        // 测试宿主是 TaskMgrLite.Tests.exe，不能再按主程序文件名断言。
+        string? selfPath = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(selfPath) ||
+            !string.Equals(result.ImagePath, selfPath, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new Exception($"unexpected path: {result.ImagePath}, expected {selfPath ?? "<null>"}");
+        }
 
         if (result.UserStatus != ProcessInfoStatus.Ok || string.IsNullOrEmpty(result.UserName))
             throw new Exception($"user status={result.UserStatus}, user={result.UserName}");

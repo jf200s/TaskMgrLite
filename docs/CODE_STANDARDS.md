@@ -8,8 +8,9 @@
 
 | 类型 | 范围 | 硬上限 |
 |---|---|---:|
-| 生产 C# | `src/**/*.cs`（不含 `SelfTest*.cs`） | **600 行** |
-| 测试 C# | `src/**/SelfTest*.cs` | **800 行** |
+| 生产 C# | `src/**/*.cs` | **600 行** |
+| 测试 C# | `tests/**/*.cs`（`SelfTest*.cs`） | **800 行** |
+| 测试 C# | `tests/**/*.cs`（其余） | **600 行** |
 | XAML | `src/**/*.xaml` | **500 行** |
 | PowerShell | `scripts/**/*.ps1` | **600 行** |
 | Markdown | 根目录文档与 `docs/**/*.md`（归档除外） | **600 行** |
@@ -52,9 +53,9 @@
   1. 测试套件按领域物理拆分（`SelfTest.Tree.cs` 等）；
   2. 极强耦合、无法独立成类型的实现细节，且文件名必须是 `Type.Part.cs`。
 - UI 代码：一个 `UserControl` 一个视图文件；共享样式放 `Themes/`；code-behind 只做控件事件接线，不写数据逻辑。
-- 纯逻辑优先放 `Core/`，可被 `--selftest` 覆盖；UI 只做绑定、Diff 和调度。
-- `Core/` 不得引用 UI 类型（`System.Windows*`、`System.Xaml`、`ViewModels/`、`Views/`、`MainWindow`、`App`），由 `--selftest` 的反射检查守卫（`SelfTest.Architecture.cs`）。
-- 文件数量本身不是目标：职责清楚时多几个文件可以接受，但不要为了“一类型一文件”拆出只有几行的文件。
+- 纯逻辑优先放 `Core/`，可被测试工程覆盖；UI 只做绑定、Diff 和调度。
+- `Core/` 不得引用 UI 类型（`System.Windows*`、`System.Xaml`、`ViewModels/`、`Views/`、`MainWindow`、`App`），由测试工程 `--selftest` 的反射检查守卫（`SelfTest.Architecture.cs`）。
+- 文件数量本身不是目标：职责清楚时多几个文件可以接受，但不要为了“一类型一文件”拆出只有几行的文件；也不以“少几个文件”为目标。
 
 ## 精简规则
 
@@ -62,7 +63,7 @@
 - 同一事实只在一处维护，其它地方引用而不是复制。必须保持单一来源的有：
   - 文件规模基线：`tools/file-size-baseline.txt`。
   - 版本号：csproj 的 `<Version>`，tag 和 `release.ps1 -Version` 都必须与它一致。
-  - 自检用例：`src/TaskMgrLite/Core/SelfTest.cs` 的注册列表，文档不手写条数。
+  - 自检用例：`tests/TaskMgrLite.Tests` 内 `SelfTest.cs` 的注册列表，文档不手写条数。
   - 性能数字：CHANGELOG 的“验证”记录，README 引用时带版本号。
 
 ## 检查方式
