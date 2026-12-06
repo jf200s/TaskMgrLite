@@ -1,6 +1,7 @@
 <UserControl x:Class="TaskMgrLite.Views.PerformanceView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:conv="clr-namespace:TaskMgrLite.Converters"
              Background="{StaticResource AppBackground}"
              Foreground="{StaticResource TextPrimary}"
              AutomationProperties.AutomationId="PerformanceView"
@@ -11,6 +12,8 @@
              UseLayoutRounding="True">
 
     <UserControl.Resources>
+        <conv:NullOrEmptyToVisibilityConverter x:Key="NullToVis" />
+
         <!-- 只给折线用的强调色，其余全部复用 Themes/Dark.xaml 的调色板 -->
         <SolidColorBrush x:Key="PerfCpuLine" Color="#5B9DFF" />
         <SolidColorBrush x:Key="PerfDiskReadLine" Color="#7BD88F" />
@@ -120,8 +123,25 @@
                                        HorizontalAlignment="Right" />
                         </DockPanel>
 
-                        <TextBlock Text="{Binding CpuText}"
-                                   Style="{StaticResource PerfValue}" />
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding CpuText}"
+                                       Style="{StaticResource PerfValue}" />
+
+                            <!-- CPU 深度传感器可选开启；未开启/驱动缺失/读取失败时两个 TextBlock
+                                 都为 null，Visibility 直接 Collapsed——没有错误码，没有占位符。 -->
+                            <TextBlock Text="{Binding SensorTemperatureText}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Bottom"
+                                       Margin="8,0,0,8"
+                                       Visibility="{Binding SensorTemperatureText, Converter={StaticResource NullToVis}}" />
+                            <TextBlock Text="{Binding SensorPowerText}"
+                                       FontSize="11"
+                                       Foreground="{StaticResource TextMuted}"
+                                       VerticalAlignment="Bottom"
+                                       Margin="6,0,0,8"
+                                       Visibility="{Binding SensorPowerText, Converter={StaticResource NullToVis}}" />
+                        </StackPanel>
                         <TextBlock Text="idle 已从 kernel 扣除；不追 Turbo 频率折算"
                                    Style="{StaticResource PerfSub}"
                                    Margin="0,2,0,0" />

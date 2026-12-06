@@ -24,10 +24,20 @@ public partial class MainWindow : Window
     private KillReport? _lastKillReport;
     private string _lastKillLabel = string.Empty;
     private PerformanceViewModel? _performance;
+    private SettingsViewModel? _settings;
 
     public MainWindow()
     {
         InitializeComponent();
+
+        // 设置 VM 常驻（不是惰性创建）：CPU 传感器的生命周期由设置页开关驱动，与"是否已经
+        // 切换到性能页"无关。必须在首次可能访问"性能"页之前就存在，这样两者才能共享同一个
+        // CpuSensorViewModel 实例，而不是各自造一份、互不相干。
+        _settings = new SettingsViewModel(Dispatcher);
+        // 设置页横幅的"以管理员身份重启"按钮只知道要重启，不知道怎么重启——
+        // 复用下面结束进程 Toast 已有的同一条路径（捕获 UiState → TryRestartElevated → Shutdown），
+        // 不新开第二套调用方式。
+        _settings.ElevatedRestartRequested += OnSettingsElevateRequested;
 
         // 表头在 GridView 里是模板生成的，直接挂路由事件比给每列写 EventSetter 稳
         ProcessList.AddHandler(GridViewColumnHeader.ClickEvent, new RoutedEventHandler(OnHeaderClick));
@@ -67,6 +77,9 @@ public partial class MainWindow : Window
         {
             _toastTimer.Stop();
             _performance?.Dispose();
+            if (_settings is not null)
+                _settings.ElevatedRestartRequested -= OnSettingsElevateRequested;
+            _settings?.Dispose();
         };
     }
 
@@ -142,75 +155,6 @@ public partial class MainWindow : Window
         // 方向判定问 VM：排序状态是 VM 的唯一事实，窗口不再自己记一份。
         // 树形下点列头只重排同级、不切模式，所以这里也不需要区分模式。
         vm.ToggleSort(key);
-    }
-
-    /// <summary>
-    /// 三个顶层视图共用同一组 RadioButton。Checked 是唯一入口：
-    /// 鼠标、键盘和 UIA 的 SelectionItemPattern 都会走到这里。
-    /// </summary>
-    private void OnNavChecked(object sender, RoutedEventArgs e)
-    {
-        if (sender is not RadioButton { Tag: string section })
-            return;
-
-        if (DataContext is not MainViewModel vm)
-            return;
-
-        switch (section)
-        {
-            case "Network":
-                ShowNetworkSection(vm);
-                break;
-            case "Performance":
-                ShowPerformanceSection(vm);
-                break;
-            default:
-                ShowProcessSection(vm);
-                break;
-        }
-    }
-
-    private void ShowProcessSection(MainViewModel vm)
-    {
-        _performance?.Deactivate();
-
-        ProcessHost.Visibility = Visibility.Visible;
-        NetworkHost.Visibility = Visibility.Collapsed;
-        PerformanceHost.Visibility = Visibility.Collapsed;
-
-        vm.ShowProcessesCommand.Execute(null);
-    }
-
-    private void ShowNetworkSection(MainViewModel vm)
-    {
-        _performance?.Deactivate();
-
-        ProcessHost.Visibility = Visibility.Collapsed;
-        NetworkHost.Visibility = Visibility.Visible;
-        PerformanceHost.Visibility = Visibility.Collapsed;
-
-        vm.ShowNetworkCommand.Execute(null);
-    }
-
-    private void ShowPerformanceSection(MainViewModel vm)
-    {
-        // 停掉 2Hz 端口轮询；MainViewModel 回到 Processes，避免它继续为端口视图重建名称映射。
-        vm.ShowProcessesCommand.Execute(null);
-
-        _performance ??= new PerformanceViewModel(Dispatcher);
-        PerformanceViewControl.DataContext = _performance;
-
-        if (!vm.UseRealData)
-            _performance.ShowUnavailable("假数据模式不读取真实性能数据");
-
-        ProcessHost.Visibility = Visibility.Collapsed;
-        NetworkHost.Visibility = Visibility.Collapsed;
-        PerformanceHost.Visibility = Visibility.Visible;
-
-        // PerformanceView 的 IsVisibleChanged 也会兜底 Activate；这里显式调用保证
-        // 即使以后把视图换掉，线程生命周期仍由导航驱动。
-        if (vm.UseRealData)
-            _performance.Activate();
     }
 
     private void OnExpanderClick(object sender, RoutedEventArgs e)

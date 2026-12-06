@@ -34,6 +34,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\TaskMgrLite.Core\TaskMgrLite.Core.csproj" />
+    <!-- LHM 依赖隔离在 TaskMgrLite.Sensors 里；Core 保持零依赖，主采集路径不受影响 -->
+    <ProjectReference Include="..\TaskMgrLite.Sensors\TaskMgrLite.Sensors.csproj" />
   </ItemGroup>
 
   <ItemGroup>

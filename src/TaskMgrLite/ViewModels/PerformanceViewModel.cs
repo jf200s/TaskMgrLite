@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
 using TaskMgrLite.Core;
+using TaskMgrLite.Sensors;
 
 namespace TaskMgrLite.ViewModels;
 
@@ -62,15 +63,23 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     private string _gpuMemoryText = "—";
     private string _statusText = "未启动";
 
-    public PerformanceViewModel(Dispatcher dispatcher)
+    // 温度/功耗来自独立的 CpuSensorViewModel：由设置页开关驱动，生命周期与性能页无关。
+    // 这里只持有引用做只读转发，性能页从不直接触碰 LHM。
+    private readonly CpuSensorViewModel? _sensor;
+
+    public PerformanceViewModel(Dispatcher dispatcher, CpuSensorViewModel? sensor = null)
     {
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _sensor = sensor;
 
         _uiTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
             Interval = TimeSpan.FromMilliseconds(TickMs)
         };
         _uiTimer.Tick += OnUiTick;
+
+        if (_sensor is not null)
+            _sensor.PropertyChanged += OnSensorPropertyChanged;
     }
 
     // 点集只在这里创建一次。X 固定为 0..59，Y 为 0..100 的归一化坐标。
@@ -92,6 +101,13 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         get => _cpuText;
         private set => Set(ref _cpuText, value);
     }
+
+    /// <summary>CPU 卡片追加的小字温度，形如 "🌡️ 62°C"；未开启传感器、驱动缺失或读取失败/
+    /// 不支持时为 null —— View 据此直接隐藏这部分文字，绝不显示错误码。</summary>
+    public string? SensorTemperatureText => _sensor?.TemperatureText;
+
+    /// <summary>同上，形如 "⚡ 18W"。</summary>
+    public string? SensorPowerText => _sensor?.PowerText;
 
     public string MemoryText
     {
@@ -279,6 +295,15 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         Log.WriteLine("[perf] loop exit");
     }
 
+    private void OnSensorPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        // CpuSensorViewModel 已经把自己的 PropertyChanged 编组到 UI 线程；这里只是单纯转发。
+        if (e.PropertyName == nameof(CpuSensorViewModel.TemperatureText))
+            OnPropertyChanged(nameof(SensorTemperatureText));
+        else if (e.PropertyName == nameof(CpuSensorViewModel.PowerText))
+            OnPropertyChanged(nameof(SensorPowerText));
+    }
+
     private void OnUiTick(object? sender, EventArgs e)
     {
         if (!_isActive)
@@ -457,6 +482,9 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         Deactivate();
         _disposed = true;
         _uiTimer.Tick -= OnUiTick;
+
+        if (_sensor is not null)
+            _sensor.PropertyChanged -= OnSensorPropertyChanged;
 
         // Join 超时时采集线程仍可能碰 _stop / 非托管缓冲；宁可一次性泄漏。
         if (_collector is null)

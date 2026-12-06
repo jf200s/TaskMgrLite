@@ -79,6 +79,21 @@ if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
 $exe = Join-Path $stage 'TaskMgrLite.exe'
 if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
 
+# TaskMgrLite.Sensors (LHM wrapper) is a ProjectReference of the main exe, so a normal
+# self-contained publish should carry LibreHardwareMonitorLib.dll along automatically.
+# This is a tripwire, not a feature: if NuGet restore silently drops it, or a future
+# flip to PublishSingleFile hides it inside the bundle, this catches it at release time
+# instead of at a user's machine with a permanently blank CPU temperature reading.
+$lhmDll = Join-Path $stage 'LibreHardwareMonitorLib.dll'
+if (-not (Test-Path $lhmDll)) {
+    throw "missing optional-sensor dependency: $lhmDll (check TaskMgrLite.Sensors project reference / NuGet restore)"
+}
+
+# LHM is MPL-2.0; append its notice to the runtime's ThirdPartyNotices.txt so the
+# combined file ships with the package (the runtime copy is overwritten below,
+# in the "add dotnet notices" step, so this append happens after that step runs
+# — see the second occurrence of $thirdPartyNotices for the actual append).
+
 if (-not $SkipTests) {
     Write-Host "`n== build tests ==" -ForegroundColor Cyan
     dotnet build $testsProj -c Release -v minimal
@@ -161,6 +176,18 @@ foreach ($name in @('LICENSE.txt', 'ThirdPartyNotices.txt')) {
     Copy-Item $src (Join-Path $stage $name) -Force
     Write-Host "  $name"
 }
+
+# Append the LHM (MPL-2.0) notice to the staged ThirdPartyNotices.txt. This must run
+# after the copy above, which would otherwise overwrite it on a re-run.
+# Read/write explicitly as UTF-8 without BOM: the notice file is UTF-8 no-BOM, and
+# PowerShell 5.1's Get-Content defaults to ANSI, which would double-encode Chinese text.
+$sensorsNotice = Join-Path $root 'THIRD-PARTY-NOTICES-SENSORS.txt'
+if (-not (Test-Path $sensorsNotice)) { throw "missing sensors notice: $sensorsNotice" }
+$stagedNotices = Join-Path $stage 'ThirdPartyNotices.txt'
+$sensorsText = Get-Content -Path $sensorsNotice -Raw -Encoding UTF8
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::AppendAllText($stagedNotices, "`r`n`r`n" + $sensorsText, $utf8NoBom)
+Write-Host "  ThirdPartyNotices.txt (+ CPU sensor module / LibreHardwareMonitorLib MPL-2.0 notice)"
 
 Write-Host "`n== zip ==" -ForegroundColor Cyan
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force

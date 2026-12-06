@@ -44,6 +44,12 @@ dotnet build $testsProj -c Release -v minimal
 if ($LASTEXITCODE -ne 0) { throw 'tests build failed' }
 
 $exe = Join-Path $out 'TaskMgrLite.exe'
+
+$lhmDll = Join-Path $out 'LibreHardwareMonitorLib.dll'
+if (-not (Test-Path $lhmDll)) {
+    Write-Host "warning: $lhmDll not found in publish output (check TaskMgrLite.Sensors project reference)" -ForegroundColor Yellow
+}
+
 $size = (Get-ChildItem $out -Recurse -File | Measure-Object Length -Sum).Sum
 
 Write-Host "`n== done ==" -ForegroundColor Green

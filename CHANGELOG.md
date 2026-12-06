@@ -51,7 +51,25 @@
 
 ### 变更
 
+- 新增可选的 CPU 深度传感器模块：`TaskMgrLite.Sensors` 隔离封装 LibreHardwareMonitorLib 0.9.6（MPL-2.0），独立 BelowNormal 后台线程读取 CPU 封装温度/功耗；设置页开关默认关闭，未提权时拦截并回弹开关、提供“以管理员身份重启”，已提权但未装 PawnIO 驱动时提供官网链接；性能页 CPU 卡片在读取成功时追加次级温度/功耗文字，失败/未启用直接隐藏。
+- 驱动判定以 LHM 的 `PawnIo.IsInstalled` 为主（0.9.6 驱动缺失时可能不抛异常），异常关键字匹配只作兜底；轮询丢弃 0/负数/超物理上限的读数，避免驱动缺失时显示 0W。生命周期用 generation token 覆盖 Open 返回、轮询循环和快照发布，避免 Deactivate 超时后旧线程复活或发布过期数据。
+- 打包：`build.ps1` / `release.ps1` 校验 `LibreHardwareMonitorLib.dll` 存在；发布包追加 `THIRD-PARTY-NOTICES-SENSORS.txt`（含 LHM、传递依赖和内嵌 PawnIO 模块的许可声明）。README / ARCHITECTURE 补充传感器隔离、权限、驱动和已知限制。
+- 左侧导航拆为独立 `Views/NavRail`，分区切换接线移到 `MainWindow.Sections.cs`，MainWindow 保持在文件规模硬上限内；设置页三个开关补 AutomationId。
+
+### 工程
+
 - 测试与诊断代码拆分为独立控制台工程 `tests/TaskMgrLite.Tests`：自带断言 runner，保持零 NuGet 依赖，不进入发布包。
+- 发布门禁：`release.ps1` 追加传感器声明时显式按 UTF-8 读取/写入，修复 PowerShell 5.1 把无 BOM 的中文声明按 ANSI 解码后写进 `ThirdPartyNotices.txt` 的乱码问题。
+
+### 验证
+
+- Release 构建 0 warning / 0 error；`--selftest` 123 passed, 0 failed；`check-file-size` 126 个文件 0 失败；`check.ps1 -NoBuild -StartupRuns 1` 通过（`--diag-perf` / `--diag-round3` / `--diag-round4` exit 0）。
+- 非提权实测：设置页打开 CPU 传感器后开关自动回弹为 Off，显示“读取 CPU 温度/功耗需要管理员权限。”和“以管理员身份重启…”，安装驱动/采样频率控件隐藏，`LibreHardwareMonitorLib.dll` 未加载。
+- 提权 + 未安装 PawnIO 实测：开关保持 On，横幅显示“未检测到 PawnIO 驱动，CPU 温度/功耗读取不可用。”和 PawnIO 官网链接，无崩溃；`PawnIo.IsInstalled` 判定生效。
+- `release.ps1 -SkipTests -AllowDirty` 打包通过：273 个文件 / 145.7MB 解包 / 63.3MB zip；`ThirdPartyNotices.txt` 中的中文传感器声明可正常读取，`LibreHardwareMonitorLib.dll` 在包根目录。
+- 已安装 PawnIO 2.2.0（官方签名安装包）后提权实测：设置页无失败横幅，性能页 CPU 卡片显示 `🌡️ 77°C` / `⚡ 46W`，PASS。
+- UAC 提权重启完整链路实测：非提权实例设置搜索 `claude.exe`、树形、按内存降序、折叠父进程后点击「以管理员身份重启…」，UAC 后新提权实例（旧 PID 55828 → 新 PID 41992）恢复搜索词、树形模式、内存列 ▼ 降序和折叠集合（子行 0），PASS。
+- 未验证：无。
 - 发布 exe 移除 `--selftest` / `--diag-perf` / `--diag-round3` / `--diag-round4` 实现；保留同名参数检测，命中时提示迁移并以退出码 2 结束。
 - `build.ps1` / `check.ps1` / `release.ps1` 与 CI 改为构建并运行测试工程 exe，日志路径同步调整。
 - CI 必过任务只执行文件规模检查、主程序/测试工程构建与 `--selftest`；`--diag-perf` / `--diag-round3` / `--diag-round4` 改为 `workflow_dispatch` 手动触发，失败时上传主程序与测试工程日志。
