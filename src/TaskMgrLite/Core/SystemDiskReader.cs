@@ -12,12 +12,34 @@ namespace TaskMgrLite.Core;
 /// 不是单块物理磁盘的磁头吞吐；默认权限下这是最轻的可用来源。
 ///
 /// 缓冲在构造时分配一次，之后跨 tick 复用；首次采样只建立基线。
+///
+/// 这是未文档化结构：偏移随 Windows 构建变化是已知风险（见
+/// docs/perf-api-selection.md §9）。两层哨兵防止“状态码成功但字段已经
+/// 错位”这种静默错误：
+///   1. 长度哨兵——NtQuerySystemInformation 的 returnLength 必须覆盖到
+///      WriteOffset 字段末尾，否则缓冲区本身就不够放下要读的字段；
+///   2. 值域哨兵——换算出的瞬时速率必须落在物理可能范围内，哪怕长度和
+///      状态都通过，字段也可能悄悄挪了位置，只有长度检查接不住这种情况。
+/// 任一哨兵失败都不抛异常，只把这一帧标记无效，UI 侧回退到“—”。
 /// </summary>
 internal sealed class SystemDiskReader : IDisposable
 {
     private const int BufferSize = 4096;
     private const int ReadOffset = 0x08;
     private const int WriteOffset = 0x10;
+
+    /// <summary>
+    /// 两个字段里最靠后的 WriteOffset 必须完整落在 returnLength 内，
+    /// 否则这次返回的缓冲区连声称要读的字段都放不下，直接判定不可信。
+    /// </summary>
+    internal const int MinReturnLength = WriteOffset + sizeof(long);
+
+    /// <summary>
+    /// 瞬时速率哨兵。消费级 NVMe / PCIe 5.0 的理论上限在几十 GB/s 量级，
+    /// 100GB/s 留了一倍以上余量；换算出的速率超过这个数不是真的出现了
+    /// 这么快的磁盘，而是偏移已经读到了别的字段。
+    /// </summary>
+    internal const double MaxPlausibleBytesPerSec = 100.0 * 1024 * 1024 * 1024;
 
     private IntPtr _buffer;
     private bool _hasBaseline;
@@ -26,10 +48,21 @@ internal sealed class SystemDiskReader : IDisposable
     private ulong _prevWrite;
     private bool _disposed;
 
+    // 校验失败的节流日志：首次失败立即记录，持续失败后每 10 秒一条，
+    // 恢复时记一条。单实例只在后台采集线程使用，不需要加锁。
+    private EnumFailureLogPolicy _validationLog;
+
     public SystemDiskReader()
     {
         _buffer = Marshal.AllocHGlobal(BufferSize);
     }
+
+    /// <summary>纯校验函数，供 --selftest 直接覆盖，不触发真实的 NtQuerySystemInformation。</summary>
+    internal static bool HasSufficientLength(int returnLength) => returnLength >= MinReturnLength;
+
+    /// <summary>纯校验函数，供 --selftest 直接覆盖；负值同样视为无效（偏移错位的另一种表现）。</summary>
+    internal static bool IsPlausibleRate(double bytesPerSec) =>
+        bytesPerSec >= 0 && bytesPerSec <= MaxPlausibleBytesPerSec;
 
     /// <summary>
     /// 采样一次。首次调用返回 false；之后的速率按“上次成功采样”到现在的
@@ -47,10 +80,13 @@ internal sealed class SystemDiskReader : IDisposable
             MetricsNative.SystemPerformanceInformation,
             _buffer,
             BufferSize,
-            out _);
+            out int returnLength);
 
-        if (status != MetricsNative.StatusSuccess)
+        if (status != MetricsNative.StatusSuccess || !HasSufficientLength(returnLength))
+        {
+            LogValidationFailure(status, returnLength, outOfRange: false);
             return false;
+        }
 
         long readRaw = Marshal.ReadInt64(_buffer, ReadOffset);
         long writeRaw = Marshal.ReadInt64(_buffer, WriteOffset);
@@ -69,12 +105,24 @@ internal sealed class SystemDiskReader : IDisposable
 
         if (valid)
         {
-            readBytesPerSec = (read - _prevRead) / seconds;
-            writeBytesPerSec = (write - _prevWrite) / seconds;
-        }
-        else
-        {
-            valid = false;
+            double candidateRead = (read - _prevRead) / seconds;
+            double candidateWrite = (write - _prevWrite) / seconds;
+
+            if (IsPlausibleRate(candidateRead) && IsPlausibleRate(candidateWrite))
+            {
+                readBytesPerSec = candidateRead;
+                writeBytesPerSec = candidateWrite;
+
+                if (_validationLog.OnSuccess())
+                    Log.WriteLine("[disk] offset validation recovered");
+            }
+            else
+            {
+                // 长度和状态码都通过，但换算出的速率超出物理可能范围：
+                // 字段已经挪位，不是真的出现了这么快的磁盘。
+                valid = false;
+                LogValidationFailure(status, returnLength, outOfRange: true);
+            }
         }
 
         _prevRead = read;
@@ -82,6 +130,16 @@ internal sealed class SystemDiskReader : IDisposable
         _lastTimestamp = timestamp;
         _hasBaseline = true;
         return valid;
+    }
+
+    private void LogValidationFailure(uint status, int returnLength, bool outOfRange)
+    {
+        if (!_validationLog.ShouldLogFailure(Environment.TickCount64))
+            return;
+
+        Log.WriteLine(outOfRange
+            ? $"[disk] offset validation failed: rate exceeds plausible ceiling (status=0x{status:X8} returnLength={returnLength})"
+            : $"[disk] offset validation failed: status=0x{status:X8} returnLength={returnLength} expected>={MinReturnLength}");
     }
 
     public void Dispose()

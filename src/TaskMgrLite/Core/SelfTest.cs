@@ -52,6 +52,13 @@ public static partial class SelfTest
         Check("ui state accepts legacy json", UiStateAcceptsLegacyJson);
         Check("ui state drops unknown sort key", UiStateDropsUnknownSortKey);
         Check("elevation args preserve flags and path", ElevationArguments);
+        Check("process identity reads own create time", ProcessIdentityReadsOwnCreateTime);
+        Check("port owner identity resolves matching create time", PortOwnerIdentityResolvesMatchingCreateTime);
+        Check("port owner identity rejects unknown pid", PortOwnerIdentityRejectsUnknownPid);
+        Check("port owner identity rejects failed query", PortOwnerIdentityRejectsFailedQuery);
+        Check("port owner identity rejects reused pid", PortOwnerIdentityRejectsReusedPid);
+        Check("port owner identity excludes system pids", PortOwnerIdentityExcludesSystemPids);
+        Check("port owner identity queries each distinct pid once", PortOwnerIdentityQueriesEachDistinctPidOnce);
         Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
         Check("sort next flips same key", SortNextFlipsSameKey);
         Check("sort next resets on new key", SortNextResetsOnNewKey);
@@ -129,6 +136,15 @@ public static partial class SelfTest
         Check("tree visibility prunes leaf collapse", TreeVisibilityPrunesLeafCollapse);
         Check("tree visibility keeps collapse while filtering", TreeVisibilityKeepsCollapseWhileFiltering);
         Check("status text counts and sort suffix", StatusTextCountsAndSort);
+        Check("disk reader rejects short return length", DiskReaderRejectsShortReturnLength);
+        Check("disk reader rejects implausible rate", DiskReaderRejectsImplausibleRate);
+        Check("page index clamps at boundaries", PageIndexClampsAtBoundaries);
+        Check("page index moves by page size", PageIndexMovesByPageSize);
+        Check("compute page size has sane fallback", ComputePageSizeHasSaneFallback);
+        Check("type-ahead append resets after timeout", TypeAheadAppendResetsAfterTimeout);
+        Check("type-ahead find match wraps from current position", TypeAheadFindMatchWrapsFromCurrentPosition);
+        Check("type-ahead find match is case-insensitive and multi-char", TypeAheadFindMatchIsCaseInsensitiveAndMultiChar);
+        Check("type-ahead find match handles no selection", TypeAheadFindMatchHandlesNoSelection);
 
         Log.WriteLine($"[test] {_passed} passed, {_failed} failed");
         return _failed;

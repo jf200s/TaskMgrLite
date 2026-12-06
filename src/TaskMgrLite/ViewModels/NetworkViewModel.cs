@@ -11,10 +11,11 @@ namespace TaskMgrLite.ViewModels;
 /// 独立的全系统端口视图模型。
 ///
 /// 线程模型：
-///   - 轮询循环只做「后台读全表 → 构造不可变 PortSnapshot → 投递到 UI」；
+///   - 轮询循环只做「后台读全表 + 核验 owner 身份 → 构造不可变 PortSnapshot → 投递到 UI」；
 ///   - 单循环串行，上一帧没读完就不会发起下一帧，天然不会堆积；
 ///   - UI 线程只做 Diff、属性更新和搜索过滤，不碰 P/Invoke；
-///   - 与 1Hz 进程采集完全独立，不共用线程、快照槽位或定时器。
+///   - 与 1Hz 进程采集完全独立，不共用线程、快照槽位或定时器；身份核验读取的是
+///     MainViewModel 用 Volatile.Write 发布的身份快照，不直接碰它的 _table。
 ///
 /// 生命周期：Activate 立即读一帧，之后每 500ms 一帧；Deactivate 取消循环并清空
 /// 行、索引和搜索状态，端口数组交给 GC。
@@ -23,11 +24,12 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
 {
     private const int PollIntervalMs = 500;
 
-    private static readonly IReadOnlyDictionary<uint, string> EmptyNames =
-        new Dictionary<uint, string>();
+    private static readonly Dictionary<uint, string> EmptyNames = new();
 
     private readonly Dispatcher _dispatcher;
-    private readonly Func<IReadOnlyDictionary<uint, string>> _processNamesProvider;
+    private readonly Func<IReadOnlyDictionary<uint, ProcessIdentitySample>> _identitySnapshotProvider;
+    private readonly PortOwnerIdentity.TryGetCreateTime _queryLiveCreateTime;
+    private readonly Func<(PortQueryResult Result, Dictionary<uint, string> Names)> _pollOnce;
     private readonly Dictionary<PortKey, NetworkPortRowViewModel> _index = new();
     private readonly HashSet<PortKey> _desiredKeys = new();
     private readonly DispatcherTimer _searchDebounce;
@@ -47,10 +49,13 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
 
     public NetworkViewModel(
         Dispatcher dispatcher,
-        Func<IReadOnlyDictionary<uint, string>> processNamesProvider)
+        Func<IReadOnlyDictionary<uint, ProcessIdentitySample>> identitySnapshotProvider,
+        PortOwnerIdentity.TryGetCreateTime queryLiveCreateTime)
     {
         _dispatcher = dispatcher;
-        _processNamesProvider = processNamesProvider;
+        _identitySnapshotProvider = identitySnapshotProvider;
+        _queryLiveCreateTime = queryLiveCreateTime;
+        _pollOnce = QueryPortsAndResolveNames;   // 缓存委托：热路径（2Hz）上不产生闭包分配
 
         View = CollectionViewSource.GetDefaultView(Rows);
         View.Filter = FilterRow;
@@ -175,18 +180,28 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
 
         _appliedSequence = snapshot.Sequence;
 
-        IReadOnlyDictionary<uint, string> names =
-            _processNamesProvider() ?? EmptyNames;
-
         NetworkPortListSync.Apply(
             Rows,
             snapshot.Entries,
-            names,
+            snapshot.ProcessNames,
             _index,
             _desiredKeys);
 
         StatusText = PortQueryResult.Describe(snapshot.Status, snapshot.Count) + " · 2Hz";
         OnPropertyChanged(nameof(CountText));
+    }
+
+    /// <summary>
+    /// 后台线程：读一次全表端口，并核验 owner PID 身份（创建时间比对）。
+    /// 两步在同一个 Task.Run 里完成，不碰 UI 线程；queryLiveCreateTime 对
+    /// entries 里每个去重后的 owner PID 只触发一次 OpenProcess+GetProcessTimes。
+    /// </summary>
+    private (PortQueryResult Result, Dictionary<uint, string> Names) QueryPortsAndResolveNames()
+    {
+        PortQueryResult result = PortReader.ReadAll();
+        IReadOnlyDictionary<uint, ProcessIdentitySample> identity = _identitySnapshotProvider();
+        Dictionary<uint, string> names = PortOwnerIdentity.Resolve(result.Entries, identity, _queryLiveCreateTime);
+        return (result, names);
     }
 
     private async Task PollLoopAsync(int session, CancellationTokenSource cts)
@@ -200,10 +215,10 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
                 long started = Stopwatch.GetTimestamp();
 
                 PortQueryResult result;
+                Dictionary<uint, string> names;
                 try
                 {
-                    result = await Task.Run(
-                        static () => PortReader.ReadAll(), ct).ConfigureAwait(false);
+                    (result, names) = await Task.Run(_pollOnce, ct).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -213,6 +228,7 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
                 {
                     Log.WriteLine("[ports] poll failed " + ex);
                     result = PortQueryResult.Error(ex.Message);
+                    names = EmptyNames;
                 }
 
                 if (ct.IsCancellationRequested)
@@ -220,6 +236,7 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
 
                 var snapshot = new PortSnapshot(
                     result.Entries,
+                    names,
                     result.Status,
                     Interlocked.Increment(ref _sequence),
                     DateTime.UtcNow.Ticks);

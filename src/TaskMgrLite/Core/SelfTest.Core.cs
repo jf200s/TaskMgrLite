@@ -199,6 +199,19 @@ public static partial class SelfTest
             "new restore quoted");
     }
 
+    private static void ProcessIdentityReadsOwnCreateTime()
+    {
+        uint selfPid = (uint)Environment.ProcessId;
+
+        True(ProcessIdentity.TryGetLiveCreateTime(selfPid, out long createTime),
+            "self pid create time query succeeds");
+        True(createTime > 0, "create time is a positive FILETIME tick count");
+
+        True(!ProcessIdentity.TryGetLiveCreateTime(0, out _), "idle pid rejected");
+        True(!ProcessIdentity.TryGetLiveCreateTime(4, out _), "system pid rejected");
+    }
+
+
     private static void UiStateNormalizeKeepsMode()
     {
         UiState searched = new UiState(

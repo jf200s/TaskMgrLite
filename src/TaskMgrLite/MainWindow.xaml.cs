@@ -41,6 +41,8 @@ public partial class MainWindow : Window
             ScrollViewer.ScrollChangedEvent,
             new ScrollChangedEventHandler(OnListScrollChanged));
 
+        // Home/End、PageUp/PageDown、type-ahead 键盘导航接线见 ProcessListKeyboardNavigation.cs。
+        _ = new Views.ProcessListKeyboardNavigation(ProcessList);
         // DataContext 由 App 在构造之后赋值，这里跟随它挂/摘过滤事件。
         DataContextChanged += (_, e) =>
         {
@@ -343,11 +345,16 @@ public partial class MainWindow : Window
         _lastKillReport = report;
         _lastKillLabel = label;
 
-        ToastText.Text = report.BuildSummary(label);
+        // 已经是管理员权限时再提权重启不会改变结果（PPL/系统保护的拒绝访问与普通权限
+        // 不足是同一个 Win32 错误码），不弹按钮，避免无效重启循环。
+        bool offerElevate = report.HasAccessDenied && !ElevationHelper.IsCurrentProcessElevated();
+
+        ToastText.Text = report.BuildSummary(label) +
+            (report.HasAccessDenied && !offerElevate ? "（已是管理员权限，可能是系统保护进程）" : "");
         ToastDetailsButton.Visibility = report.HasFailures ? Visibility.Visible : Visibility.Collapsed;
-        ToastElevateButton.Visibility = report.HasAccessDenied ? Visibility.Visible : Visibility.Collapsed;
+        ToastElevateButton.Visibility = offerElevate ? Visibility.Visible : Visibility.Collapsed;
         ToastActions.Visibility =
-            report.HasFailures || report.HasAccessDenied ? Visibility.Visible : Visibility.Collapsed;
+            report.HasFailures || offerElevate ? Visibility.Visible : Visibility.Collapsed;
 
         Toast.Visibility = Visibility.Visible;
         _toastTimer.Stop();
@@ -489,22 +496,35 @@ public partial class MainWindow : Window
     {
         if (DataContext is not MainViewModel vm) return;
 
-        int count = ProcessList.Items.Count;
-        for (int i = 0; i < count; i++)
+        // 只走虚拟化面板已经实际生成的容器（通常 20–40 个），不对 Items.Count
+        // 的每个索引调用 ContainerFromIndex——那会是 O(N) 并可能触发容器 realize。
+        foreach (ListViewItem item in EnumerateRealizedContainers(ProcessList))
         {
-            if (ProcessList.ItemContainerGenerator.ContainerFromIndex(i) is not ListViewItem item)
-                continue;
-
-            if (!item.IsVisible)
-                continue;
-
-            if (item.DataContext is ProcessRowViewModel row)
+            if (item.IsVisible && item.DataContext is ProcessRowViewModel row)
                 vm.RequestCommandLine(row);
         }
 
         // 选中行即使刚滚出视口，也按需求加载
         if (ProcessList.SelectedItem is ProcessRowViewModel selected)
             vm.RequestCommandLine(selected);
+    }
+
+    /// <summary>
+    /// 遍历可视化树里已经实现的 ListViewItem 容器，不触碰未 realize 的索引。
+    /// 与 <see cref="LogUiDiagnostics"/> 统计 realizedRows 用的是同一种做法。
+    /// </summary>
+    private static IEnumerable<ListViewItem> EnumerateRealizedContainers(DependencyObject root)
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is ListViewItem item)
+                yield return item;
+            else
+                foreach (ListViewItem nested in EnumerateRealizedContainers(child))
+                    yield return nested;
+        }
     }
 
     /// <summary>

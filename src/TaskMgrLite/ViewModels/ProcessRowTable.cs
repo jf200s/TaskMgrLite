@@ -128,16 +128,6 @@ public sealed class ProcessRowTable
         NodeCount = items.Length;
     }
 
-    /// <summary>端口视图用：PID → 显示名。只做内存复制，不调用任何原生接口。</summary>
-    public Dictionary<uint, string> BuildPidToNameMap()
-    {
-        var map = new Dictionary<uint, string>(_rowsByKey.Count);
-        foreach (KeyValuePair<ProcKey, ProcessRowViewModel> kv in _rowsByKey)
-            map[kv.Key.Pid] = kv.Value.Name;
-
-        return map;
-    }
-
     private void EnsureCapacity(int count)
     {
         if (_nodes.Length < count)

@@ -280,6 +280,15 @@ public sealed class ProcessCollector : IDisposable
         _disposed = true;
 
         _stop.Set();
+
+        // Join(2000) 原来在调用方线程（通常是关闭窗口时的 UI 线程）同步执行；采集
+        // 线程卡在原生调用或回调里会让 UI 卡住最多 2 秒。真正的等待/释放挪到独立
+        // 线程，Dispose() 立即返回；超时放弃释放的既有安全策略不变。
+        new Thread(FinishDispose) { IsBackground = true, Name = "TaskMgrLite.CollectorDispose" }.Start();
+    }
+
+    private void FinishDispose()
+    {
         if (_thread.IsAlive) _thread.Join(2000);
 
         // Join 超时说明采集线程仍可能在使用 _enumerator 的非托管缓冲和
