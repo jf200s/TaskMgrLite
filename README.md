@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/jf200s/TaskMgrLite/actions/workflows/ci.yml/badge.svg)](https://github.com/jf200s/TaskMgrLite/actions/workflows/ci.yml)
 
-> 当前版本 **0.1.05** · [Release](https://github.com/jf200s/TaskMgrLite/releases/tag/v0.1.05) · [Changelog](CHANGELOG.md)
+> 当前版本 **0.2.00** · [Release](https://github.com/jf200s/TaskMgrLite/releases/tag/v0.2.00) · [Changelog](CHANGELOG.md)
 
 一个为“更快到达”而做的 Windows 任务管理器替代品。不是信息更多，而是启动更快、操作路径更短、底层解析更干净。
 
@@ -20,12 +20,14 @@
 - **独立网络端口视图**：左侧导航切换全系统 TCP/UDP（IPv4/IPv6），2Hz 后台轮询、按 Key Diff、搜索/排序、进程名反查、完整虚拟化；不在 1Hz 采集路径，切出立即停止。
 - **独立性能视图**：左侧导航切换 CPU、物理内存、系统磁盘/网络吞吐、GPU 显存与引擎占用率；全部走原生 API，60 秒环形历史 + 原生 `Polyline` 折线，1Hz 采集/刷新，切走立即停止采集线程。GPU 部分走 DXCore：全系统专用显存 + 各引擎取最大值的占用率（与任务管理器同口径），不引入 PDH/WMI。
 - **完整右键菜单**：打开文件所在位置、复制 PID、复制路径、结束进程、结束进程树；空白处右键刷新。
-- **树杀按快照 DFS 后序**：后代先于祖先，逐个报告成功/失败；PID 复用用创建时间校验。
+- **树杀按快照 DFS 后序**：后代先于祖先，逐个报告成功/失败；PID 复用用创建时间校验。杀树只覆盖点击时的快照（见已知限制）。
+- **端口 owner 身份核验**：2Hz 端口帧里的 owner PID 核验创建时间后才采用进程名，避免 PID 在端口帧与 1Hz 进程快照之间被复用时显示旧进程的名字；核验失败退回“未知”，不显示错误名字。
+- **磁盘吞吐双重哨兵**：读取未文档化的 `SystemPerformanceInformation` 时同时校验返回长度和换算后的速率是否在物理可能范围内，防止 Windows 更新导致的字段错位被静默显示成错误数字。
 - **排序可保留**：数值列首次点击降序、名称升序；命令行列不支持排序；树形下点列头就地重排同级、箭头保持高亮，父子始终相邻。批量替换后仍保持选中行。
-- **树形键盘**：Left 折叠、Right 展开，不引入 TreeView。
+- **键盘导航**：Left 折叠、Right 展开；Home/End 跳首末行，PageUp/PageDown 按视口整页移动，首字母 type-ahead 跳转（1 秒内连续按键追加前缀），全部兼容虚拟化，不强制实例化跳过的行；不引入 TreeView，也不做 UIA AutomationPeer（见已知限制）。
 - **提权状态恢复**：提权重启前保存搜索词、折叠集合、视图模式和列排序，新进程恢复。
 - **Windows 11 外观**：DWM 圆角 + Mica（90% 暗色罩层），失败自动回退纯暗色；交替行背景提升长列表可读性。
-- **无依赖自检**：`--selftest` 覆盖树、折叠、同级排序与搜索过滤、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离；用例清单见 `src/TaskMgrLite/Core/SelfTest.cs` 的注册列表。
+- **无依赖自检**：`--selftest` 覆盖树、折叠、同级排序与搜索过滤、排序状态、端口 Diff、快照所有权、越界解析、缓冲区增长、批量 Reset、假数据隔离、端口身份核验、磁盘读数哨兵、键盘导航；用例清单见 `src/TaskMgrLite/Core/SelfTest.cs` 的注册列表。另有一次性压测入口 `--diag-bench`，用于验证 `VisibleListSync` 在 5000 节点规模下的延迟与分配（见 BACKLOG.md）。
 
 ## 性能视图预览
 
@@ -66,7 +68,8 @@ D:\path\to\TaskMgrLite.exe
 | `--selftest` | 不创建窗口，运行纯逻辑自检并返回退出码 |
 | `--diag-round3` | 真实内核路径诊断：读命令行、PID 复用保护、单杀/受控进程树杀 |
 | `--diag-round4` | 真实路径/用户名读取、Explorer 参数校验、手动刷新唤醒 |
-| `--diag-perf` | 原生结构布局、首/次帧契约、稳态零分配、SMBIOS/DXCore 降级检查 |
+| `--diag-perf` | 原生结构布局、首/次帧契约、稳态零分配、SMBIOS/DXCore 降级检查、磁盘读数哨兵冒烟 |
+| `--diag-bench` | 一次性压测：`VisibleListSync` 在 5000 节点全乱序重排下的 p50/p99 延迟与分配字节数 |
 | `--diag-search` | 真实窗口回归：虚拟化列表滚到底再搜索，断言首项重新可见、计数为过滤后的值 |
 | `--diag-search-restore` | 真实窗口回归：以保存的搜索词启动，断言第一屏就有可见结果 |
 | `--diag-search-empty` | 真实窗口回归：用一个保证无匹配的搜索词（默认 `__taskmgr_no_such_process__`，可被 `--diag-term=` 覆盖），断言 0 行且显示空结果状态 |
@@ -81,6 +84,7 @@ D:\path\to\TaskMgrLite.exe
 .\TaskMgrLite.exe --diag-round3
 .\TaskMgrLite.exe --diag-round4
 .\TaskMgrLite.exe --diag-perf
+.\TaskMgrLite.exe --diag-bench
 ```
 
 ## 使用说明
@@ -178,10 +182,11 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 - Mica/圆角只在 Windows 11 生效；Windows 10 自动回退纯暗色。
 - 受保护进程（PPL/系统进程）即使提权也可能无法读取路径或结束。
 - 800ms 启动目标未达成：0.1.03 交流供电热启动 10 次中位 844.5ms（剔除异常扫描后典型 800.5ms）；不为几十毫秒的差距引入复杂懒加载。
-- 树杀只覆盖点击时快照；点击后新出生的后代需要下一轮手动处理。
+- 树杀只覆盖点击时快照；点击后新出生的后代不在本轮计划内。已定设计基调（best-effort 杀树 + 杀后只读核验 + 发现遗漏才提示），尚未实现，见 BACKLOG.md。
 - 列排序不是实时排序：内存/CPU 每秒变化后，需要重新点列头才会重排，平铺和树形都一样。树形下新出现的行（新进程、折叠或过滤后重新出现）按当前数值插入所在同级组，已有的行不动；列头箭头只表示当前排序条件。
 - 命令行是懒加载的，不支持排序；点击“命令行”列头会提示，列头本身也做了弱化处理。
-- 网络端口只在视图激活时按 2Hz 轮询；只覆盖 TCP/UDP（无 RAW/ICMP），UDP 远程地址和状态显示“—”；端口表只有 PID，PID 复用期间进程名可能短暂错位。
+- 网络端口只在视图激活时按 2Hz 轮询；只覆盖 TCP/UDP（无 RAW/ICMP），UDP 远程地址和状态显示“—”；owner 进程名已核验创建时间后才采用，PID 复用导致的错位窗口已大幅缩小但未完全消除（见 BACKLOG.md）。
+- 不提供 UIA 客户端语义（`AutomationPeer`/`AutomationProperties`）：现有键盘导航已覆盖核心可用性需求，完整 UIA 支持的内存开销收益比不划算，明确 Won't Fix（见 BACKLOG.md）。
 
 ## 许可证
 

@@ -1,6 +1,6 @@
 # 下一轮候选清单（Backlog）
 
-本文只保留仍未完成、需要决策或压测的项。已完成项从候选中移除：
+本文只保留仍未完成、需要决策或压测的项（Won't Fix 项除外，见下方“已关闭”）。已完成项从候选中移除：
 
 - 折叠导致选中行消失时的选中态归属：Round 5 已完成（迁移到被折叠节点）。
 - 提权重启保留搜索、折叠、视图模式和列排序：0.1.01 已完成。
@@ -8,13 +8,11 @@
 - 端口从详情面板手动查询改为独立 2Hz 视图：2026-11-25 已完成。
 - 兄弟节点稳定顺序：2026-12-05 已完成（默认按名称、PID 稳定排序，树形与平铺共用 `SortState`，见 CHANGELOG）。
 - 5000+ 进程/端口下 `VisibleListSync` 性能基准：2026-12-06 已验证，无需重构（见下方“已验证项”）。
-- 键盘导航（Home/End、PageUp/PageDown、首字母 type-ahead）：2026-12-06 已完成，见 CHANGELOG。UIA 语义部分未完成，见下方 #1。
+- 键盘导航（Home/End、PageUp/PageDown、首字母 type-ahead）：2026-12-06 已完成，见 CHANGELOG。UIA 语义：2026-12-06 标记 Won't Fix，见下方“已关闭”。
 
 ## 总览
 
-| # | 待办 | 来源 | 类型 | 建议顺序 |
-|---|---|---|---|---|
-| 1 | UIA 语义（AutomationPeer/Name/Level/ExpandCollapseState） | `docs/design/archive/design-round2.md` §11 第 4 条 | 可访问性 | 1 |
+当前没有待排期项。
 
 ---
 
@@ -40,30 +38,17 @@ allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
 
 ---
 
+## 已关闭（Won't Fix）
 
-## 1. UIA 语义
+### UIA 语义（AutomationPeer/Name/Level/ExpandCollapseState）
 
-**现状（2026-12-06 更新）**
+**结论（2026-12-06）：Won't Fix。**
 
-键盘导航已完成：Home/End、PageUp/PageDown、首字母 type-ahead 都已实现（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`、`Views/ProcessListKeyboardNavigation.cs`，见 CHANGELOG）。树形 Left/Right 折叠/展开此前已有。本条目范围收窄为仅剩的 UIA 层级语义——完整的 UIA 客户端语义仍未实现：进程行没有 `AutomationPeer`/`AutomationProperties`，UIA 客户端读不到 Name/Level/ExpandCollapseState；端口列头的自定义 `StackPanel` 的 UIA Name 仍为空。端口视图仍只有列头点击排序，没有键盘排序入口。
+现有键盘导航已满足核心需求：Home/End、PageUp/PageDown、首字母 type-ahead 都已实现（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`、`Views/ProcessListKeyboardNavigation.cs`，见 CHANGELOG），加上此前已有的树形 Left/Right 折叠/展开，纯键盘已能完成选择、滚动定位、按名称跳转。引入完整的 UIA 客户端语义（为进程行补 `AutomationPeer`/`AutomationProperties`，让 Name/Level/ExpandCollapseState 对 UIA 客户端可读）会增加不必要的内存开销——Round 4 实测“Mica + 选中详情 + UIA 已附加”上限是 63.6MB，高于不附加 UIA 时的基线——而对日常使用场景的收益极低。
 
-**可选方案**
+**不做的范围**：进程行 `AutomationPeer`/`AutomationProperties`；端口列头自定义 `StackPanel` 的 UIA Name；端口视图键盘排序入口。
 
-- 为进程行补 `AutomationPeer` 或 `AutomationProperties`，让 UIA 能读到名称、层级和展开/折叠状态。
-- 端口列头的自定义 `StackPanel` 目前 UIA Name 为空，需要补可访问名称或改用可聚合的 Header 模板。
-- 端口视图补键盘排序入口（当前只有列头点击）。
-- 不要求引入 WPF TreeView，继续保持扁平列表与虚拟化。
-
-**注意事项**
-
-不要为每一行创建重量级 Peer。Round 4 实测“Mica + 选中详情 + UIA 已附加”上限是 63.6MB，做 UIA 时需要复测。
-
-**验收**
-
-- UIA 客户端能读到 Name、Level、ExpandCollapseState。
-- 500 行 + UIA 附加仍低于 80MB。
-- `scripts/test-context-menu.ps1` 和 `scripts/test-network-view.ps1` 扩展出 UIA 用例。
-- 工作量：M。
+如果以后出现屏幕阅读器等辅助技术用户的具体需求，应重新评估，而不是现在预先投入。
 
 ---
 
@@ -116,4 +101,4 @@ allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
 
 ## 建议的下一轮切法
 
-- 直接做 1（UIA 语义），同时补进程列头和端口列头的 UIA Name。
+当前没有待排期项；UIA 语义已标记 Won't Fix。下一轮可从“其它已知限制”表中挑选，或等待新的使用反馈。

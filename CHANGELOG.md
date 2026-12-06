@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.00] - 2026-12-06
 
 ### 变更
 
@@ -16,7 +16,9 @@
 - 端口视图 owner 名字改为核验创建时间后采用（`PortOwnerIdentity.Resolve`），避免 PID 在 2Hz 端口帧与 1Hz 进程快照之间被复用时把旧进程的名字安在新进程上；身份快照改用 `Volatile.Read`/`Volatile.Write` 由 UI 线程发布、端口轮询后台线程读取，不再直接碰只应由 UI 线程访问的 `_table`；`PortSnapshot` 携带已核验的 `ProcessNames`。
 - `SystemDiskReader`（`NtQuerySystemInformation(SystemPerformanceInformation)`，未文档化结构）新增两层哨兵，防止"状态码成功但字段已经错位"的静默错误：`returnLength` 必须覆盖到 `WriteOffset` 字段末尾；换算出的瞬时速率必须落在 100GB/s 物理上限内。任一哨兵失败只把该帧标记无效，不抛异常，UI 回退显示"—"。`--diag-perf` 补一条真机冒烟确认校验链路没被绕过。
 - 新增 `--diag-bench`（`Core/ListSyncBenchmark.cs`）：对 5000 个稳定 key 的目标列表做全乱序重排压测（强制走 `VisibleListSync.Apply` 最坏情形的逐条 `RemoveAt`/`Insert` 路径，不触发批量 Reset），200 次取 p50/p99/max 延迟和分配字节数。结果 p99 ≈15ms、每次分配 ≈0.1KB，确认当前实现在 5000 节点规模下不需要重构（详见 BACKLOG.md）。
-- 进程列表新增键盘导航：`Home`/`End` 跳首末行，`PageUp`/`PageDown` 按视口可容纳行数整页移动（行高优先取已实例化容器的真实 `ActualHeight`，拿不到时退回估算值），首字母 type-ahead（1 秒内连续按键追加前缀、大小写无关，从当前选中行之后查找并绕回表头）。纯计算逻辑（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`）与 WPF 接线（`Views/ProcessListKeyboardNavigation.cs`）分离；`ScrollIntoView` 对虚拟化列表走 `BringIndexIntoView`，只实例化目标行本身。**本轮未实现 UIA `AutomationPeer`/`AutomationProperties`**，该部分仍在 BACKLOG 中（见 BACKLOG.md #1 的范围说明）。
+- 进程列表新增键盘导航：`Home`/`End` 跳首末行，`PageUp`/`PageDown` 按视口可容纳行数整页移动（行高优先取已实例化容器的真实 `ActualHeight`，拿不到时退回估算值），首字母 type-ahead（1 秒内连续按键追加前缀、大小写无关，从当前选中行之后查找并绕回表头）。纯计算逻辑（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`）与 WPF 接线（`Views/ProcessListKeyboardNavigation.cs`）分离；`ScrollIntoView` 对虚拟化列表走 `BringIndexIntoView`，只实例化目标行本身。
+- UIA 客户端语义（`AutomationPeer`/`AutomationProperties`，让 Name/Level/ExpandCollapseState 对 UIA 可读）标记 **Won't Fix**：现有键盘导航已满足核心需求，引入 UIA 会增加不必要的内存开销（Round 4 实测附加后上限 63.6MB，高于不附加的基线），对日常使用收益极低；详见 BACKLOG.md。
+- 树杀竞态（点击时快照之后新出生的后代不在计划内）定下设计基调：best-effort 杀树 + 杀后只读核验 + 发现遗漏才提示，不自动重杀；重试会以幸存者为根重新走完整的快照→计划→KillMany→核验流程。基调已定，尚未实现，详见 BACKLOG.md。
 - 行为说明：树形的同级排序和平铺一样不是实时的。只有重新点列头（排序列或方向变化）才整组重排；新出现的行（新进程、换了父进程、折叠或过滤后重新出现）按当前数值插入所在同级组，已有的行不动；数值每秒变化不会让行移动。实测这样做之前，树形按 CPU % 排序时 UI 线程每秒分配约 4.5 MB、行每秒跳动，改后回落到与默认顺序相同的几十 KB。
 
 ### 修复
