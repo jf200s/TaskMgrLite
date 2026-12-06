@@ -1,0 +1,52 @@
+TaskMgrLite — CPU 深度传感器模块的第三方声明
+================================================
+
+本程序的"CPU 深度传感器"功能（设置页开关，默认关闭）使用了以下第三方库：
+
+LibreHardwareMonitorLib
+------------------------
+版本：0.9.6
+许可证：Mozilla Public License 2.0 (MPL-2.0)
+项目地址：https://github.com/LibreHardwareMonitor/LibreHardwareMonitor
+许可证全文：https://www.mozilla.org/en-US/MPL/2.0/
+
+MPL-2.0 是文件级弱copyleft许可证：对 LibreHardwareMonitorLib 源文件本身的修改
+如果分发，需按 MPL-2.0 条款开放对应源码；本项目未修改该库的源码，仅以
+NuGet 包引用方式静态/动态链接，属于“更大的作品”（Larger Work），不触发
+对 TaskMgrLite 自身源码的 MPL 义务。
+
+LibreHardwareMonitorLib 的运行时传递依赖（同样随发布包分发）
+------------------------------------------------------------
+以下程序集由 LibreHardwareMonitorLib 的 NuGet 依赖链引入，随发布包一起分发：
+
+- DiskInfoToolkit 1.1.2 — MPL-2.0
+  https://github.com/Blacktempel/DiskInfoToolkit
+- BlackSharp.Core 1.0.4 — MPL-2.0
+  https://github.com/Blacktempel/BlackSharp
+- RAMSPDToolkit-NDD 1.4.2 — MPL-2.0
+  https://github.com/Blacktempel/RAMSPDToolkit
+- HidSharp 2.6.4 — 见项目许可证
+  http://www.zer7.com/files/oss/hidsharp/LICENSE.txt
+- Mono.Posix.NETStandard 1.0.0 — MIT（Microsoft .NET 组件）
+
+LibreHardwareMonitorLib 内嵌的 PawnIO 模块
+----------------------------------------
+版本：随 LibreHardwareMonitorLib 0.9.6 内嵌（`LibreHardwareMonitor.Resources.PawnIo.*.bin`）
+许可证：GNU Lesser General Public License 2.1 (LGPL-2.1)
+来源：https://pawnio.eu/ · https://github.com/namazso/PawnIO
+说明：这些模块是 LHM 访问 MSR/SMBus 的二进制载荷，随 LHM 程序集一起分发；
+本项目未修改它们，仅原样使用 NuGet 包内的资源。LGPL-2.1 许可证全文见
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+System.Management、System.IO.Ports 等 Microsoft .NET 运行时程序集由发布包内的
+`ThirdPartyNotices.txt`（.NET 运行时声明）覆盖，不在此重复列出。
+
+上述 MPL-2.0 组件均未修改源码，仅通过 NuGet 引用分发；许可证全文见
+https://www.mozilla.org/en-US/MPL/2.0/。
+
+LibreHardwareMonitorLib 的硬件访问依赖 PawnIO 驱动（见 https://pawnio.eu/），
+该驱动不随 TaskMgrLite 安装包静默安装：用户需在设置页手动点击"安装驱动"
+按钮，跳转至官方签名安装器或下载页，自行完成安装确认（含系统 UAC 提示）。
+
+本声明随 TaskMgrLite 的自包含发布包一起分发，作为 ThirdPartyNotices.txt
+的追加部分（见 scripts/release.ps1）。

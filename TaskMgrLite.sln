@@ -6,6 +6,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TaskMgrLite", "src\TaskMgrL
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TaskMgrLite.Core", "src\TaskMgrLite.Core\TaskMgrLite.Core.csproj", "{BAAFB9B6-74E9-4749-AA37-E91434D0FA79}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TaskMgrLite.Sensors", "src\TaskMgrLite.Sensors\TaskMgrLite.Sensors.csproj", "{AE8EE9A6-A9F2-4E46-9B40-AE6B7F030EAD}"
+EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "TaskMgrLite.Tests", "tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj", "{307DA569-1FB2-4664-965A-BC4E7CCD316B}"
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "ShellMcp", "tools\ShellMcp\ShellMcp.csproj", "{96AC4877-1B36-4FED-8EC7-525CB0C6D98D}"
@@ -20,6 +22,10 @@ Global
 		{BAAFB9B6-74E9-4749-AA37-E91434D0FA79}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{BAAFB9B6-74E9-4749-AA37-E91434D0FA79}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{BAAFB9B6-74E9-4749-AA37-E91434D0FA79}.Release|Any CPU.Build.0 = Release|Any CPU
+		{AE8EE9A6-A9F2-4E46-9B40-AE6B7F030EAD}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{AE8EE9A6-A9F2-4E46-9B40-AE6B7F030EAD}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{AE8EE9A6-A9F2-4E46-9B40-AE6B7F030EAD}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{AE8EE9A6-A9F2-4E46-9B40-AE6B7F030EAD}.Release|Any CPU.Build.0 = Release|Any CPU
 		{09190094-4AA7-4381-BEE0-0266231D0103}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{09190094-4AA7-4381-BEE0-0266231D0103}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{09190094-4AA7-4381-BEE0-0266231D0103}.Release|Any CPU.ActiveCfg = Release|Any CPU

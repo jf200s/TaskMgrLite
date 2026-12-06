@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- LHM 依赖隔离在这一个工程里：TaskMgrLite.Core 保持零依赖，
+         主采集路径（进程/网络/端口）永远不会间接拉到 LibreHardwareMonitorLib。 -->
+    <AssemblyName>TaskMgrLite.Sensors</AssemblyName>
+    <RootNamespace>TaskMgrLite.Sensors</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 0.9.6 起 LHM 的驱动后端从 WinRing0/inpout 换成了 PawnIO（见 pawnio.eu）；
+         0.9.4 钉的是旧驱动，和设置页的 PawnIO 安装引导文案不匹配，已核对升级。
+         MPL-2.0 许可声明见仓库根目录 THIRD-PARTY-NOTICES-SENSORS.txt，
+         release.ps1 会把它追加进发布包的 ThirdPartyNotices.txt。 -->
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TaskMgrLite" />
+    <InternalsVisibleTo Include="TaskMgrLite.Tests" />
+  </ItemGroup>
+
+</Project>

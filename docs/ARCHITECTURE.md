@@ -4,7 +4,7 @@
 
 ## 1. 总览
 
-TaskMgrLite 是零 NuGet 依赖的 WPF 桌面程序（`net11.0-windows`），由 `TaskMgrLite`（WPF 应用）、`TaskMgrLite.Core`（纯逻辑类库）和 `tests\TaskMgrLite.Tests`（自检与诊断 runner）三个工程组成，解决方案为 `TaskMgrLite.sln`。结构上是**分层 MVVM 加三条互不共享的采集管线**：
+TaskMgrLite 的核心采集路径（进程、网络端口、性能视图）零 NuGet 依赖；可选的 CPU 深度传感器模块（设置页开关，默认关闭）单独放在 `TaskMgrLite.Sensors`，引用 `LibreHardwareMonitorLib`，详见 §16。主体由 `TaskMgrLite`（WPF 应用）、`TaskMgrLite.Core`（纯逻辑类库）、`TaskMgrLite.Sensors`（可选传感器封装）和 `tests\TaskMgrLite.Tests`（自检与诊断 runner）四个工程组成，解决方案为 `TaskMgrLite.sln`。结构上是**分层 MVVM 加三条互不共享的采集管线，外加一个独立生命周期的可选传感器模块**：
 
 ```
 MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM 外观）
@@ -26,7 +26,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 - **分层方向**：`App` / `MainWindow` → `Views` → `ViewModels` → `Core` → `Interop` → Win32 / ntdll。外层可以引用内层，`Core/` 不得出现任何 UI 类型（见 §12）。`Diagnostics/` 是横切的一层，不在这条链上（见 §2）。
 - **线程**：后台只产出帧或读取结果，集合变更和状态修改全部在 UI 线程。进程和性能各有一个专用线程；端口是线程池上的单飞 async 循环；懒加载和结束进程各走自己的后台线程或 `Task.Run`。
 - **身份**：进程视图里跨帧引用进程一律用 `ProcKey = (Pid, CreateTime)`，不用裸 PID。端口管线是例外，它的 Key 里只有 PID（§9）。
-- **构造**：没有 DI 容器，对象图全部手动 `new`；CI 按 `TaskMgrLite.Core` → `TaskMgrLite` → `tests\TaskMgrLite.Tests` 的顺序构建，测试工程通过 `ProjectReference` 间接引用 Core 类库。
+- **构造**：没有 DI 容器，对象图全部手动 `new`；CI 按 `TaskMgrLite.Core` → `TaskMgrLite.Sensors` → `TaskMgrLite` → `tests\TaskMgrLite.Tests` 的顺序构建，测试工程通过 `ProjectReference` 间接引用 Core 类库。
 
 ## 2. 目录与职责
 
@@ -39,8 +39,9 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 | `src/TaskMgrLite.Core/` | 纯逻辑与原生数据读取的类库工程，不引用 UI 类型，可脱离窗口运行；`Interop/` 也在这里 | 见下表 |
 | `Core/`（应用内） | 只剩 `ElevationHelper`：需要以新参数重启应用，属于应用生命周期 | `ElevationHelper` |
 | `src/TaskMgrLite.Core/Interop/` | P/Invoke 声明、结构体和偏移常量（`internal`） | `NativeMethods`、`PortNative`、`MetricsNative`、`DxCoreNative` |
+| `src/TaskMgrLite.Sensors/` | 可选：封装 LibreHardwareMonitorLib，独立后台线程读 CPU 温度/功耗，驱动缺失/未提权时降级而不崩溃 | `LhmSensorService`、`SensorState`、`CpuSensorSnapshot` |
 | `Diagnostics/` | 启动打点；搜索滚动的真实窗口回归。横切的一层：可以引用 `ViewModels`，反过来只有 `StartupProbe` 的静态打点被 `MainViewModel` 调用 | `StartupProbe`、`SearchScrollDiagnostics` |
-| `Themes/`、`Converters/` | 暗色样式与共享的 `SortHeaderTemplate`；排序箭头转换器 | `SortArrowConverter` |
+| `Themes/`、`Converters/` | 暗色样式与共享的 `SortHeaderTemplate`；排序箭头转换器 | `SortArrowConverter`、`NullOrEmptyToVisibilityConverter` |
 
 | 层 | 领域 | 类型 |
 |---|---|---|
@@ -48,6 +49,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 | | 懒加载 | `RowDetailsLoader`、`CommandLineService`、`ProcessDetailsService` |
 | | 网络端口 | `NetworkViewModel`、`NetworkPortListSync`、`NetworkPortRowViewModel` |
 | | 性能 | `PerformanceViewModel` |
+| | 设置与 CPU 传感器 | `SettingsViewModel`、`CpuSensorViewModel` |
 | | 基础设施 | `ObservableObject`、`RelayCommand`、`BulkObservableCollection`、`FakeProcessData` |
 | `Core/` | 进程采集 | `ProcessCollector`、`ProcessEnumerator`、`ProcessSnapshot`、`SnapshotSlot`、`ProcKey` |
 | | 树与可见行 | `TreeVisibility`、`TreeFlattener`、`SiblingComparer`、`SiblingLayout`、`CollapseState`、`TreeSelection`、`VisibleListSync`、`SortState`、`NodeOrderValues`、`TreeOrderOptions`、`ProcessFilter`、`ProcessViewMode` |
@@ -289,3 +291,25 @@ UI 线程 DispatcherTimer（1Hz，Background 优先级）
 - **选型记录**：[perf-api-selection.md](perf-api-selection.md)。GPU 部分已被 DXCore 实现取代，文件头有标注。
 - **规范与流程**：[CODE_STANDARDS.md](CODE_STANDARDS.md)、[COMMIT_CONVENTION.md](COMMIT_CONVENTION.md)。
 - 性能视图目前没有设计文档，本文 §10 是唯一的状态描述。
+
+## 16. CPU 深度传感器模块（可选，§1 提及）
+
+- **动机与隔离原则**：主采集路径（进程、网络端口、性能视图的原生指标）必须保持零 NuGet 依赖和稳态零分配，这是产品的硬承诺。CPU 温度/封装功耗需要 LibreHardwareMonitorLib（LHM，0.9.6，MPL-2.0 许可，见根目录 `THIRD-PARTY-NOTICES-SENSORS.txt`），这是唯一的例外，所以把它整个隔离到独立工程 `TaskMgrLite.Sensors`（§2），`TaskMgrLite.Core` 和三条主管线不引用它，也不知道它存在。
+- **驱动**：LHM 0.9.6 的硬件访问走 PawnIO 驱动（见 pawnio.eu）。驱动不随安装包静默安装：设置页提供"安装驱动"按钮，跳转官方下载页，由用户手动确认安装（含系统 UAC 提示）。
+- **权限**：读取 MSR 需要管理员权限。`SettingsViewModel` 构造时用 `ElevationHelper.IsCurrentProcessElevated()` 判定一次；未提权时直接拦截开关，不调用 LHM 的 `Open()`，横幅显示"以管理员身份重启"按钮。该按钮通过 `SettingsViewModel.ElevatedRestartRequested` 事件转发给 `MainWindow`，复用结束进程 Toast 已有的同一条提权重启路径（`ElevationHelper.TryRestartElevated` + `MainViewModel.CaptureUiState()`），不是第二套实现。
+- **生命周期**（`LhmSensorService`）：
+  ```
+  Activate()（UI 线程，只起线程，不碰 LHM）
+    → 后台线程 TaskMgrLite.LhmSensor（BelowNormal）
+         new Computer().Open()（可能有数秒 CPU 峰值；需要驱动）
+         → 按 generation token 校验：仍是当前这一代才发布状态/接管 Computer
+         → 循环 Update() 轮询，结果写入 _latest（加锁）
+  Deactivate()（UI 线程）
+    → 递增 generation、置位停止信号、Join(2000)
+    → Join 成功才 Close()；超时宁可泄漏也不在线程可能仍占用时释放
+  ```
+  generation token 的作用：避免 `Deactivate()` 因 `Join` 超时放弃后，仍在 `Open()` 中的旧线程稍后返回时把已经复位的 `Idle` 状态覆盖回 `Running`，留下一个没有工作线程维护的"幽灵" `Computer` 实例（此前的表现是必须重启整个程序才能恢复；现在重新开关一次即可）。
+- **驱动缺失判定**：以 LHM 的 `PawnIo.IsInstalled` 为主判定（0.9.6 在驱动缺失时不保证抛异常，MSR 可能静默读回全 0），`LooksLikeMissingDriver` 只作为 `Open()` 异常路径的兜底。轮询侧还会丢弃 0/负数/超物理上限的温度与功耗，避免把驱动缺失读成“0W”。异常类型/消息匹配未在真实驱动缺失环境逐一验证，接入后如发现误判需要回来修正这个判断，而不是改状态机。
+- **UI 接入**：`CpuSensorViewModel` 只做线程编组（LHM 事件在后台线程触发，`Dispatcher.BeginInvoke` 搬回 UI 线程），`PerformanceViewModel` 持有它的只读引用转发 `SensorTemperatureText`/`SensorPowerText`，两者在 `MainWindow` 里共享同一个实例（常驻的 `_settings.Sensor`），不是性能页和设置页各自一份。读取失败或未启用时两个属性为 `null`，`NullOrEmptyToVisibilityConverter` 让对应的文字直接消失，不显示占位符或错误码。
+- **分配隔离**：LHM 的全部调用与托管分配都发生在传感器专用线程上，不进入主采集路径（进程/网络/端口）的稳态零分配统计；`--stats` 目前只统计主采集路径，尚未单列传感器分配（见 README 已知限制）。
+- **打包**：`TaskMgrLite.Sensors` 是 `TaskMgrLite.csproj` 的 `ProjectReference`，自包含发布下 `LibreHardwareMonitorLib.dll` 会和 `TaskMgrLite.exe` 平铺在同一目录。`scripts/release.ps1` 发布后校验该 DLL 存在（缺失则硬失败），并把 `THIRD-PARTY-NOTICES-SENSORS.txt` 追加进发布包的 `ThirdPartyNotices.txt`；`scripts/build.ps1` 做同样的存在性检查但只警告，不阻断本地构建。
