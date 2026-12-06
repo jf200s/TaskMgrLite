@@ -15,12 +15,12 @@ $toTreeLabel = [string][char]0x5207 + [string][char]0x5230 + [string][char]0x681
 
 $root = [System.Windows.Automation.AutomationElement]::RootElement
 if ([string]::IsNullOrWhiteSpace($Exe)) {
-    $exe = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\TaskMgrLite\bin\Release\net11.0-windows\TaskMgrLite.exe'
+    $exe = Join-Path (Split-Path -Parent $PSScriptRoot) 'publish\TaskMgrLite.exe'
 }
 else {
     $exe = (Resolve-Path $Exe).Path
 }
-if (-not (Test-Path $exe)) { throw "not found: $exe (build Release first)" }
+if (-not (Test-Path $exe)) { throw "not found: $exe (run scripts\build.ps1 first)" }
 
 function Find-MainWindow([int]$processId) {
     for ($i = 0; $i -lt 120; $i++) {

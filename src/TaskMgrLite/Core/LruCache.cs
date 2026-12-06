@@ -22,7 +22,6 @@ public sealed class LruCache<TKey, TValue> where TKey : notnull
     }
 
     public int Count => _map.Count;
-    public int Capacity => _capacity;
 
     public bool TryGet(TKey key, out TValue value)
     {
@@ -75,11 +74,5 @@ public sealed class LruCache<TKey, TValue> where TKey : notnull
         _map.Remove(key);
         _order.Remove(node);
         return true;
-    }
-
-    public void Clear()
-    {
-        _map.Clear();
-        _order.Clear();
     }
 }

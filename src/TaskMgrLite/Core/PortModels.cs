@@ -36,13 +36,14 @@ public readonly record struct PortKey(
     string RemoteEndpoint,
     uint Pid);
 
+/// <summary>
+/// 一次端口查询的结果。原来的 Message 字段只写不读、DisplayText 没有读取方，
+/// 都已删除：状态文案统一走 Describe，失败原因由 Error() 直接落日志。
+/// </summary>
 public sealed record PortQueryResult(
     PortEntry[] Entries,
-    PortQueryStatus Status,
-    string Message)
+    PortQueryStatus Status)
 {
-    public string DisplayText => Describe(Status, Entries.Length);
-
     public static string Describe(PortQueryStatus status, int count) => status switch
     {
         PortQueryStatus.Ok => $"已加载 {count} 个端口",
@@ -52,6 +53,10 @@ public sealed record PortQueryResult(
         _ => "读取失败"
     };
 
-    public static PortQueryResult Error(string message) =>
-        new(Array.Empty<PortEntry>(), PortQueryStatus.Error, message);
+    /// <summary>轮询整体失败（例如任务被取消之外的上层异常）。原因必须落日志，不能只带在对象里。</summary>
+    public static PortQueryResult Error(string message)
+    {
+        Log.WriteLine("[port] 查询失败 " + message);
+        return new(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+    }
 }

@@ -1,10 +1,11 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 # Clean, self-contained ReadyToRun release package.
 # ASCII-only on purpose.
 param(
-    [string]$Version = (Get-Date -Format 'yyyyMMdd'),
+    [string]$Version,
     [switch]$SkipTests,
-    [switch]$Ui
+    [switch]$Ui,
+    [switch]$AllowDirty
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,8 +16,47 @@ $testsProj = Join-Path $root 'tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj'
 $testsExe  = Join-Path $root 'tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Tests.exe'
 $dist  = Join-Path $root 'dist'
 $stage = Join-Path $dist 'TaskMgrLite-win-x64'
-$zip   = Join-Path $dist ("TaskMgrLite-win-x64-{0}.zip" -f ($Version -replace '[^0-9A-Za-z._-]', '-'))
 $readme = Join-Path $root 'README.md'
+
+# Single source of truth for the version is <Version> in the csproj. The release
+# workflow passes the tag with the leading "v" stripped, so this check also
+# enforces tag == csproj, and it fails before any build work starts.
+$csproj = [xml](Get-Content -Path $proj -Raw)
+$versionNode = $csproj.SelectSingleNode('/Project/PropertyGroup/Version')
+if (-not $versionNode -or -not $versionNode.InnerText.Trim()) {
+    throw "csproj has no <Version>: $proj"
+}
+$projVersion = $versionNode.InnerText.Trim()
+if ($Version) {
+    if ($Version -ne $projVersion) {
+        throw "version mismatch: -Version $Version but csproj has $projVersion"
+    }
+} else {
+    $Version = $projVersion
+}
+
+# A release package must map to a commit: refuse to package a dirty work tree,
+# because such a package matches no commit. -AllowDirty is an explicit escape
+# hatch for local experiments only.
+if (Test-Path (Join-Path $root '.git')) {
+    $dirty = & git -C $root status --porcelain
+    if ($LASTEXITCODE -ne 0) { throw 'git status failed' }
+    if ($dirty) {
+        if (-not $AllowDirty) {
+            $dirty | ForEach-Object { Write-Host "  $_" }
+            throw 'working tree is dirty; commit first, or pass -AllowDirty for local experiments'
+        }
+        Write-Host 'warning: working tree is dirty; -AllowDirty given, packaging uncommitted state' -ForegroundColor Yellow
+    }
+} else {
+    Write-Host 'note: not a git work tree (source tarball?); clean-worktree gate skipped' -ForegroundColor Yellow
+}
+
+# An untested package must be impossible to mistake for a release: mark both the
+# zip name and VERSION.txt.
+$safeVersion = $Version -replace '[^0-9A-Za-z._-]', '-'
+$untestedSuffix = if ($SkipTests) { '-untested' } else { '' }
+$zip = Join-Path $dist ("TaskMgrLite-win-x64-{0}{1}.zip" -f $safeVersion, $untestedSuffix)
 
 if (-not (Test-Path $readme)) { throw "missing README.md: $readme" }
 
@@ -56,6 +96,8 @@ if (-not $SkipTests) {
         Write-Host "$diag exit=$($p.ExitCode)"
         if ($p.ExitCode -ne 0) { throw "$diag failed" }
     }
+} else {
+    Write-Host "`n!! -SkipTests: selftest/diag/UI skipped; zip gets a -untested suffix, not a release candidate !!" -ForegroundColor Yellow
 }
 
 if ($Ui) {
@@ -72,6 +114,19 @@ if ($Ui) {
     if (-not (Test-Path $menuTest)) { throw "missing UI test: $menuTest" }
     & $menuTest -Exe $exe
     if ($LASTEXITCODE -ne 0) { throw 'context menu UI test failed' }
+
+    Write-Host "`n== ui: network view ==" -ForegroundColor Cyan
+    $networkTest = Join-Path $PSScriptRoot 'test-network-view.ps1'
+    if (-not (Test-Path $networkTest)) { throw "missing UI test: $networkTest" }
+    & $networkTest -Exe $exe
+    if ($LASTEXITCODE -ne 0) { throw 'network view UI test failed' }
+
+    foreach ($searchDiag in @('--diag-search', '--diag-search-restore', '--diag-search-empty')) {
+        Write-Host "`n== $searchDiag ==" -ForegroundColor Cyan
+        $p = Start-Process -FilePath $exe -ArgumentList $searchDiag -Wait -PassThru
+        Write-Host "$searchDiag exit=$($p.ExitCode)"
+        if ($p.ExitCode -ne 0) { throw "$searchDiag failed" }
+    }
 }
 
 Write-Host "`n== strip build artifacts ==" -ForegroundColor Cyan
@@ -81,7 +136,9 @@ Get-ChildItem -Path $stage -Recurse -File -Force -Include *.pdb,*.xml,*.log,*.io
 $logs = Join-Path $stage 'logs'
 if (Test-Path $logs) { Remove-Item $logs -Recurse -Force }
 
-"TaskMgrLite {0}" -f $Version |
+$versionText = "TaskMgrLite {0}" -f $Version
+if ($SkipTests) { $versionText += ' (untested build: tests and diagnostics were skipped)' }
+$versionText |
     Set-Content -Path (Join-Path $stage 'VERSION.txt') -Encoding ASCII
 
 Write-Host "`n== add docs ==" -ForegroundColor Cyan
@@ -94,7 +151,8 @@ if (Test-Path $docs) {
     Copy-Item (Join-Path $docs '*.png') $publicDocs -Force
 }
 
-# 自包含包内含 .NET 运行时，分发时须附带它的许可与第三方声明。
+# The self-contained package carries the .NET runtime, so ship its license and
+# third-party notices alongside.
 Write-Host "`n== add dotnet notices ==" -ForegroundColor Cyan
 $dotnetRoot = Split-Path -Parent (Get-Command dotnet).Source
 foreach ($name in @('LICENSE.txt', 'ThirdPartyNotices.txt')) {

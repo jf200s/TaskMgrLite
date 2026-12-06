@@ -1,4 +1,51 @@
-﻿# Changelog
+# Changelog
+
+## [0.2.00] - 2026-12-06
+
+### 变更
+
+- 树形模式支持同级排序：根节点一组、每个父进程下的子节点各一组，组内按当前所选的列和方向排序；父子始终相邻，点列头就地重排，不再切回平铺，箭头也不再变暗。
+- 没有选择排序列时，同级按名称（忽略大小写）、PID 稳定排序，不再跟随 `NtQuerySystemInformation` 的返回顺序；排序列相同的行按 PID、创建时间升序决胜，避免每帧重排时相等的行来回跳。
+- 搜索不再强制切换平铺：树形下只由匹配的进程重建树，父进程不匹配的行升为根、深度从 0 起算，展开箭头只跟着匹配的子进程出现；搜索期间折叠状态保留，清空搜索后恢复。平铺下仍靠视图过滤隐藏行。
+- 提权重启的 `UiState` 不再因搜索非空强制平铺，保持保存时的视图模式。
+- 状态栏：树形显示“ · 按 X 升序/降序”，不再显示“（按 X 的排序已保留，切回平铺恢复）”；平铺下搜索生效时计数写成“可见 / 总数 条”。顶部计数在树形搜索时就是“匹配 / 全部”。搜索词变化后状态栏立即刷新，不再等下一次快照。
+- `TreeFlattener.Flatten` 新增可选参数 `TreeOrderOptions`（同级排序 + 搜索过滤），默认值保持旧行为；新增 `SiblingComparer`（≤64 用插入排序、更大用堆排序，避开 `Array.Sort` 每次调用都分配）、`SiblingLayout`（记住上一次的同级顺序）、`NodeOrderValues`、`TreeOrderOptions`。
+- 删除 `SortState.IsSuspended` 和 `MainViewModel.SortArrowOpacity`；`VisibleListSync.Apply` 新增 `forceReplaceAll`，整表换序时一次 Reset 代替几百次 Move；杀进程树仍按完整结构，不受搜索过滤影响。
+- 假数据生成器从 `MainViewModel` 拆出，成为独立的 `FakeProcessData`（只负责造数和每秒改写，生成的 400 行与拆分前逐字段一致）；`MainViewModel.cs` 降到 949 行，文件规模基线同步下调。
+- 自检从 72 条增加到 107 条：同级排序与搜索过滤的用例在 `SelfTest.TreeOrder.cs`，其余新增用例覆盖换组节点的排序、采集枚举失败节流、端口状态聚合与日志、Core 分层守卫，以及拆分出来的数据层、可见行和状态文案。
+- 端口视图 owner 名字改为核验创建时间后采用（`PortOwnerIdentity.Resolve`），避免 PID 在 2Hz 端口帧与 1Hz 进程快照之间被复用时把旧进程的名字安在新进程上；身份快照改用 `Volatile.Read`/`Volatile.Write` 由 UI 线程发布、端口轮询后台线程读取，不再直接碰只应由 UI 线程访问的 `_table`；`PortSnapshot` 携带已核验的 `ProcessNames`。
+- `SystemDiskReader`（`NtQuerySystemInformation(SystemPerformanceInformation)`，未文档化结构）新增两层哨兵，防止"状态码成功但字段已经错位"的静默错误：`returnLength` 必须覆盖到 `WriteOffset` 字段末尾；换算出的瞬时速率必须落在 100GB/s 物理上限内。任一哨兵失败只把该帧标记无效，不抛异常，UI 回退显示"—"。`--diag-perf` 补一条真机冒烟确认校验链路没被绕过。
+- 新增 `--diag-bench`（`Core/ListSyncBenchmark.cs`）：对 5000 个稳定 key 的目标列表做全乱序重排压测（强制走 `VisibleListSync.Apply` 最坏情形的逐条 `RemoveAt`/`Insert` 路径，不触发批量 Reset），200 次取 p50/p99/max 延迟和分配字节数。结果 p99 ≈15ms、每次分配 ≈0.1KB，确认当前实现在 5000 节点规模下不需要重构（详见 BACKLOG.md）。
+- 进程列表新增键盘导航：`Home`/`End` 跳首末行，`PageUp`/`PageDown` 按视口可容纳行数整页移动（行高优先取已实例化容器的真实 `ActualHeight`，拿不到时退回估算值），首字母 type-ahead（1 秒内连续按键追加前缀、大小写无关，从当前选中行之后查找并绕回表头）。纯计算逻辑（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`）与 WPF 接线（`Views/ProcessListKeyboardNavigation.cs`）分离；`ScrollIntoView` 对虚拟化列表走 `BringIndexIntoView`，只实例化目标行本身。
+- UIA 客户端语义（`AutomationPeer`/`AutomationProperties`，让 Name/Level/ExpandCollapseState 对 UIA 可读）标记 **Won't Fix**：现有键盘导航已满足核心需求，引入 UIA 会增加不必要的内存开销（Round 4 实测附加后上限 63.6MB，高于不附加的基线），对日常使用收益极低；详见 BACKLOG.md。
+- 树杀竞态（点击时快照之后新出生的后代不在计划内）定下设计基调：best-effort 杀树 + 杀后只读核验 + 发现遗漏才提示，不自动重杀；重试会以幸存者为根重新走完整的快照→计划→KillMany→核验流程。基调已定，尚未实现，详见 BACKLOG.md。
+- 行为说明：树形的同级排序和平铺一样不是实时的。只有重新点列头（排序列或方向变化）才整组重排；新出现的行（新进程、换了父进程、折叠或过滤后重新出现）按当前数值插入所在同级组，已有的行不动；数值每秒变化不会让行移动。实测这样做之前，树形按 CPU % 排序时 UI 线程每秒分配约 4.5 MB、行每秒跳动，改后回落到与默认顺序相同的几十 KB。
+
+### 修复
+
+- 树形同级排序：换了父进程的行（父进程退出后被提升为根）会带着旧同级组的位置参与新组排序，把原有的行挤到后面当成新成员重排；现在换组的行一律按新成员处理，已有的行保持原顺序。
+- `--diag-search-empty` 的默认搜索词是 `svchost`（匹配 84 行），不传 `--diag-term=` 必然失败；该模式的默认词改为保证无匹配的 `__taskmgr_no_such_process__`。
+- 端口视图零行且同时出现“被拒绝”和“出错”时，状态以出错为准，不再显示成“无权限读取”。
+
+### 工程
+
+- 发布门禁：`release.ps1` 要求 `-Version` 与 csproj 的 `<Version>` 一致（不传则取 csproj 的值），工作区有未提交改动时中止（`-AllowDirty` 放行），`-SkipTests` 产出的包名带 `-untested`；发布工作流不再把标签名内插进脚本，发布前先跑文件规模检查，加 `timeout-minutes` 与 `concurrency`，action 固定到提交 SHA。csproj 开启 `TreatWarningsAsErrors`。
+- CI 补 `--diag-round3`、`--diag-round4`，加超时与并发限制；`check.ps1 -Ui` 与 `release.ps1 -Ui` 纳入网络端口视图的 UIA 回归和三个搜索滚动诊断；启动测量读不到结果时改为失败。
+- 可观测性：采集枚举失败、端口表读取失败、UI 状态文件读写失败、命令行 / 详情读取异常、提权启动失败都会写日志并带原因；枚举失败按 10 秒节流，端口表失败只在状态变化时记录。
+- 分层：`SearchScrollDiagnostics`、`StartupProbe` 移到 `Diagnostics/`，`CommandLineService`、`ProcessDetailsService` 移到 `ViewModels/`，`ElevationHelper` 不再依赖 `Application`；新增自检守卫，`Core/` 下的类型不得引用 UI 类型。
+- 拆分：`TreeModel.cs` 按类型拆成 `TreeFlattener.cs`、`TreeSelection.cs`、`CollapseState.cs`、`VisibleListSync.cs` 等；`MainViewModel.cs` 抽出 `ProcessRowTable`、`TreeVisibility`、`ProcessStatusText`、`ProcessStatsReporter`、`RowDetailsLoader`，从 949 行降到 727 行；`SelfTest.Tree.cs` 的折叠用例拆到 `SelfTest.TreeCollapse.cs`，降到 642 行并移出基线。
+- 清理：删除无引用的公共成员；修正与代码不符的过期注释（DXGI→DXCore、性能页刷新节流、P/Invoke 归属说明）；端口表的原生声明归到 `Interop/PortNative.cs`。
+- 文档：`docs/perf-api-selection.md` 标注 GPU 结论已被 0.1.05 的 DXCore 实现取代；README 的启动数据统一到 0.1.03 口径并保留 0.1.01 历史值，补充其余脚本说明；`traces/`、`startup-results.csv` 进 `.gitignore`。
+- 规范：`docs/CODE_STANDARDS.md` 补充精简规则（强关联的小类型可同文件、不为压行数牺牲可读性、不留没有调用方的公共成员、同一事实单一来源）和 300 / 500 行两个评审检查点，README 不再手写自检条数；新增 `docs/COMMIT_CONVENTION.md`（正文写为什么、怎么做、影响，页脚用 `Test:` 等固定键记录验证，修复与复现它的自检同一提交，类型增加 `perf`、`build`、`ci`，补分支与合入规则）；PR 模板要求说明修改后超过 500 行的文件、基线提交与合入方式。
+- 编码：源文件统一为不带 BOM 的 UTF-8（以 `.editorconfig` 为准），此前 40 个文件混用；只删掉文件开头的 BOM 字节，没有行为变化。
+
+### 验证
+
+- Release 构建 0 warning / 0 error（`TreatWarningsAsErrors` 已开启）；`check-file-size` 105 个文件 0 失败 0 提示。
+- `--selftest`：107 passed, 0 failed；`--diag-perf` / `--diag-round3` / `--diag-round4`：exit 0。
+- `check.ps1 -Ui -StartupRuns 3`：UIA 的树形/平铺选中、右键菜单 4 项、网络端口视图通过；三个搜索滚动诊断 exit 0；启动 3 次 816 / 834 / 828ms。
+- `release.ps1 -Version 0.1.05 -Ui`：publish、自检、三个 diag、三个 UIA 脚本、三个搜索诊断全部通过；打包 261 个文件（zip 60.1MB），包内无 PDB / XML / 日志。
+- 未验证：UAC 提权重启流程（`ElevationHelper` 改为由界面层负责退出当前实例）无法自动化，需要手动点一次确认；两个 GitHub 工作流只做了语法检查，没有真实触发。
 
 ## [Unreleased]
 

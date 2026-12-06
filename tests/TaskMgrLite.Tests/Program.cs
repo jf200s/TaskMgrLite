@@ -3,14 +3,15 @@ using TaskMgrLite.Core;
 namespace TaskMgrLite.Tests;
 
 /// <summary>
-/// 独立测试 / 诊断 runner。不引入 xUnit、MSTest 等第三方框架，
-/// 断言与用例仍由 SelfTest.* / *Diagnostics 自带，保持零 NuGet 依赖。
+/// 自检与诊断 runner，不依赖 xUnit、MSTest 等测试框架：
+/// 跑的是主程序的 SelfTest.* / *Diagnostics 本身，没有新增 NuGet 依赖。
 ///
 /// 用法：
 ///   TaskMgrLite.Tests.exe --selftest
 ///   TaskMgrLite.Tests.exe --diag-perf
 ///   TaskMgrLite.Tests.exe --diag-round3
 ///   TaskMgrLite.Tests.exe --diag-round4
+///   TaskMgrLite.Tests.exe --diag-bench
 /// </summary>
 internal static class Program
 {
@@ -20,11 +21,12 @@ internal static class Program
         bool diagRound3 = HasFlag(args, "--diag-round3");
         bool diagRound4 = HasFlag(args, "--diag-round4");
         bool diagPerf = HasFlag(args, "--diag-perf");
+        bool diagBench = HasFlag(args, "--diag-bench");
 
-        if (!selftest && !diagRound3 && !diagRound4 && !diagPerf)
+        if (!selftest && !diagRound3 && !diagRound4 && !diagPerf && !diagBench)
         {
             Console.Error.WriteLine(
-                "usage: TaskMgrLite.Tests.exe --selftest | --diag-perf | --diag-round3 | --diag-round4");
+                "usage: TaskMgrLite.Tests.exe --selftest | --diag-perf | --diag-round3 | --diag-round4 | --diag-bench");
             return 2;
         }
 
@@ -39,6 +41,8 @@ internal static class Program
                 failed = Round3Diagnostics.Run();
             else if (diagRound4)
                 failed = Round4Diagnostics.Run();
+            else if (diagBench)
+                failed = ListSyncBenchmark.Run();
             else
                 failed = PerfDiagnostics.Run();
         }

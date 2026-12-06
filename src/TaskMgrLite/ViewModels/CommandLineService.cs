@@ -1,7 +1,8 @@
 using System.Collections.Concurrent;
 using System.Windows.Threading;
+using TaskMgrLite.Core;
 
-namespace TaskMgrLite.Core;
+namespace TaskMgrLite.ViewModels;
 
 /// <summary>
 /// 命令行懒加载服务。
@@ -33,6 +34,11 @@ public sealed class CommandLineService : IDisposable
 
     private volatile bool _disposed;
 
+    // 读命令行的失败大多以状态码返回（拒绝访问、进程已退出），不会走到异常分支；
+    // 真出现异常时按 5 秒节流，避免坏进程把日志刷爆。
+    private const long ErrorLogIntervalMs = 5_000;
+    private long _lastErrorLogMs;
+
     public CommandLineService(
         Dispatcher dispatcher,
         Func<ProcKey, bool> isAlive,
@@ -50,9 +56,6 @@ public sealed class CommandLineService : IDisposable
         };
         _worker.Start();
     }
-
-    public int CacheCount => _cache.Count;
-    public int PendingCount => _pending.Count;
 
     /// <summary>UI 线程调用。缓存命中时同步回调，未命中时排队。</summary>
     public void Request(ProcKey key)
@@ -89,8 +92,9 @@ public sealed class CommandLineService : IDisposable
             {
                 result = _reader.Read(key);
             }
-            catch
+            catch (Exception ex)
             {
+                LogReadFailure(key, ex);
                 result = new CommandLineResult(null, CommandLineStatus.Error);
             }
 
@@ -106,6 +110,15 @@ public sealed class CommandLineService : IDisposable
                 break;
             }
         }
+    }
+
+    private void LogReadFailure(ProcKey key, Exception ex)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastErrorLogMs < ErrorLogIntervalMs) return;
+
+        _lastErrorLogMs = now;
+        Log.WriteLine($"[cmdline] read failed pid={key.Pid} type={ex.GetType().Name} msg={ex.Message}");
     }
 
     private void Complete(ProcKey key, CommandLineResult result)

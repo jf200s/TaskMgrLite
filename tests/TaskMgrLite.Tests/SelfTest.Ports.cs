@@ -143,6 +143,98 @@ public static partial class SelfTest
         True(!reset, "reorder never resets");
     }
 
+    private static void PortOwnerIdentityResolvesMatchingCreateTime()
+    {
+        PortEntry[] entries = { PortEntryOf("TCP4", "0.0.0.0:80", "1.1.1.1:1000", "ESTABLISHED", 10, 80, 1000) };
+        var known = new Dictionary<uint, ProcessIdentitySample> { [10] = new(500, "chrome.exe") };
+
+        Dictionary<uint, string> resolved = PortOwnerIdentity.Resolve(
+            entries, known, (uint pid, out long createTime) => { createTime = 500; return true; });
+
+        Equal(1, resolved.Count, "resolved count");
+        EqualText("chrome.exe", resolved[10], "resolved name");
+    }
+
+    private static void PortOwnerIdentityRejectsUnknownPid()
+    {
+        PortEntry[] entries = { PortEntryOf("TCP4", "0.0.0.0:80", "1.1.1.1:1000", "ESTABLISHED", 99, 80, 1000) };
+        var known = new Dictionary<uint, ProcessIdentitySample>();
+
+        Dictionary<uint, string> resolved = PortOwnerIdentity.Resolve(
+            entries, known, (uint pid, out long createTime) => { createTime = 0; return true; });
+
+        Equal(0, resolved.Count, "unknown pid not resolved, falls back to Unknown upstream");
+    }
+
+    private static void PortOwnerIdentityRejectsFailedQuery()
+    {
+        PortEntry[] entries = { PortEntryOf("TCP4", "0.0.0.0:80", "1.1.1.1:1000", "ESTABLISHED", 10, 80, 1000) };
+        var known = new Dictionary<uint, ProcessIdentitySample> { [10] = new(500, "chrome.exe") };
+
+        // 模拟进程已退出：OpenProcess/GetProcessTimes 失败。
+        Dictionary<uint, string> resolved = PortOwnerIdentity.Resolve(
+            entries, known, (uint pid, out long createTime) => { createTime = 0; return false; });
+
+        Equal(0, resolved.Count, "failed live query is not resolved");
+    }
+
+    private static void PortOwnerIdentityRejectsReusedPid()
+    {
+        PortEntry[] entries = { PortEntryOf("TCP4", "0.0.0.0:80", "1.1.1.1:1000", "ESTABLISHED", 10, 80, 1000) };
+        var known = new Dictionary<uint, ProcessIdentitySample> { [10] = new(500, "chrome.exe") };
+
+        // 当前存活进程的创建时间和快照里缓存的不一致：PID 已被复用，不能把旧名字安过去。
+        Dictionary<uint, string> resolved = PortOwnerIdentity.Resolve(
+            entries, known, (uint pid, out long createTime) => { createTime = 999; return true; });
+
+        Equal(0, resolved.Count, "reused pid is not resolved");
+    }
+
+    private static void PortOwnerIdentityExcludesSystemPids()
+    {
+        PortEntry[] entries =
+        {
+            PortEntryOf("TCP4", "0.0.0.0:80", "1.1.1.1:1000", "ESTABLISHED", 0, 80, 1000),
+            PortEntryOf("TCP4", "0.0.0.0:81", "1.1.1.1:1001", "ESTABLISHED", 4, 81, 1001)
+        };
+        var known = new Dictionary<uint, ProcessIdentitySample>
+        {
+            [0] = new(1, "Idle"),
+            [4] = new(1, "System")
+        };
+
+        int queries = 0;
+        Dictionary<uint, string> resolved = PortOwnerIdentity.Resolve(
+            entries, known, (uint pid, out long createTime) => { queries++; createTime = 1; return true; });
+
+        Equal(0, resolved.Count, "system pids excluded from resolution");
+        Equal(0, queries, "system pids never trigger a live query");
+    }
+
+    private static void PortOwnerIdentityQueriesEachDistinctPidOnce()
+    {
+        // 同一 owner PID 出现在三条端口行里：去重后应该只查询一次。
+        PortEntry[] entries =
+        {
+            PortEntryOf("TCP4", "0.0.0.0:80", "1.1.1.1:1000", "ESTABLISHED", 10, 80, 1000),
+            PortEntryOf("TCP4", "0.0.0.0:81", "1.1.1.1:1001", "ESTABLISHED", 10, 81, 1001),
+            PortEntryOf("UDP4", "0.0.0.0:82", "—", "—", 10, 82, 0)
+        };
+        var known = new Dictionary<uint, ProcessIdentitySample> { [10] = new(500, "chrome.exe") };
+
+        var queriedPids = new List<uint>();
+        Dictionary<uint, string> resolved = PortOwnerIdentity.Resolve(
+            entries, known, (uint pid, out long createTime) =>
+            {
+                queriedPids.Add(pid);
+                createTime = 500;
+                return true;
+            });
+
+        Equal(1, resolved.Count, "one resolved entry for the repeated pid");
+        Equal(1, queriedPids.Count, "distinct pid queried exactly once despite three rows");
+    }
+
     private static PortEntry PortEntryOf(
         string protocol,
         string local,

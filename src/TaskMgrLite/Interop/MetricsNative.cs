@@ -12,7 +12,6 @@ internal static class MetricsNative
 {
     internal const int SystemPerformanceInformation = 2;
     internal const uint StatusSuccess = 0;
-    internal const uint StatusInfoLengthMismatch = 0xC000_0004;
 
     internal const uint IfTypeSoftwareLoopback = 24;
     internal const uint IfTypeTunnel = 131;

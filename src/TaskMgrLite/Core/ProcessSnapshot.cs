@@ -1,4 +1,4 @@
-﻿namespace TaskMgrLite.Core;
+namespace TaskMgrLite.Core;
 
 /// <summary>
 /// 一条进程采样（已解析、已算好 CPU）。值类型，避免每个进程一个堆对象。
