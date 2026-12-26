@@ -144,7 +144,7 @@ public sealed unsafe class CommandLineReader : IDisposable
         if (byteLength == 0)
             return string.Empty;
 
-        if (textPointer == 0)
+        if (textPointer == 0 || (byteLength & 1) != 0)
             return null;
 
         // 防御脏数据：UNICODE_STRING.Length 是字节数，必须落在缓冲区范围内。

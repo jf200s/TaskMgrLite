@@ -18,6 +18,18 @@ public static class PortOwnerIdentity
 {
     public delegate bool TryGetCreateTime(uint pid, out long createTime);
 
+    /// <summary>从进程快照提取 PID → (创建时间, 显示名) 身份表，供端口后台线程核验 PID 复用。</summary>
+    public static Dictionary<uint, ProcessIdentitySample> CaptureKnownProcesses(ProcessSnapshot snapshot)
+    {
+        var map = new Dictionary<uint, ProcessIdentitySample>(snapshot.Count);
+        ProcessSample[] buffer = snapshot.Buffer;
+
+        for (int i = 0; i < snapshot.Count; i++)
+            map[buffer[i].Pid] = new ProcessIdentitySample(buffer[i].CreateTime, buffer[i].Name);
+
+        return map;
+    }
+
     /// <summary>
     /// 解析 entries 里出现的全部 owner PID。同一 PID 在 entries 里出现多次
     /// 时，queryLiveCreateTime 只对它调用一次——用一个去重集合先收集，

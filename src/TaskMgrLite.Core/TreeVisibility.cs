@@ -49,7 +49,8 @@ public sealed class TreeVisibility
         ProcessViewMode mode,
         in SortState sort,
         NodeOrderValues[]? values,
-        string? appliedSearch)
+        string? appliedSearch,
+        string?[]? filterDescriptions = null)
     {
         _desired.Clear();
 
@@ -62,7 +63,7 @@ public sealed class TreeVisibility
                 _collapsed,
                 _desired,
                 _parentsWithChildren,
-                new TreeOrderOptions(sort, values, appliedSearch));
+                new TreeOrderOptions(sort, values, appliedSearch, filterDescriptions));
 
             if (string.IsNullOrWhiteSpace(appliedSearch))
                 CollapseState.Prune(_collapsed, _hasNoChildren);

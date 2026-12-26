@@ -97,7 +97,7 @@ public static class ProcessDetailsReader
         _ => ProcessInfoStatus.Error
     };
 
-    private static ProcessInfoStatus ReadImagePath(IntPtr process, out string? path)
+    internal static ProcessInfoStatus ReadImagePath(IntPtr process, out string? path)
     {
         path = null;
         int capacity = 1024;

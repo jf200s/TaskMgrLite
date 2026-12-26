@@ -69,5 +69,18 @@ public sealed class ProcessStatsReporter : IDisposable
         }
     }
 
+    /// <summary>首帧快照后用系统进程数做一次交叉验证日志，仅 --stats 模式调用。</summary>
+    public void LogFirstSnapshotCrossCheck(int rowCount)
+    {
+        try
+        {
+            Process[] procs = Process.GetProcesses();
+            int managed = procs.Length;
+            foreach (Process p in procs) p.Dispose();
+            Log.WriteLine($"[real] first-snapshot rows={rowCount} managed={managed}");
+        }
+        catch { /* 交叉验证失败不影响主流程 */ }
+    }
+
     public void Dispose() => _enumerator?.Dispose();
 }

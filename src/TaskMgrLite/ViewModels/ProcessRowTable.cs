@@ -19,6 +19,7 @@ public sealed class ProcessRowTable
     private readonly List<ProcKey> _deadKeys = new(64);
     private NodeRef[] _nodes = new NodeRef[1024];
     private NodeOrderValues[] _orderValues = new NodeOrderValues[1024];
+    private string?[] _descriptions = new string?[1024];
 
     public int Count => _rowsByKey.Count;
 
@@ -27,6 +28,9 @@ public sealed class ProcessRowTable
 
     public NodeRef[] Nodes => _nodes;
     public NodeOrderValues[] OrderValues => _orderValues;
+
+    /// <summary>与 Nodes 下标对齐的文件描述表，供树过滤直接传入复用，不逐帧分配。</summary>
+    public string?[] Descriptions => _descriptions;
 
     /// <summary>只读视图，供按 key 解析行这类路径使用。</summary>
     public IReadOnlyDictionary<ProcKey, ProcessRowViewModel> Rows => _rowsByKey;
@@ -128,12 +132,21 @@ public sealed class ProcessRowTable
         NodeCount = items.Length;
     }
 
+    /// <summary>重建可见序列前把描述缓存同步进 Nodes 对齐数组；假数据模式 source 为 null 时全置空。</summary>
+    public void SyncDescriptions(FileDescriptionService? source)
+    {
+        for (int i = 0; i < NodeCount; i++)
+            _descriptions[i] = source?.GetDescription(_nodes[i].Key);
+    }
+
     private void EnsureCapacity(int count)
     {
         if (_nodes.Length < count)
             Array.Resize(ref _nodes, Math.Max(count, _nodes.Length * 2));
         if (_orderValues.Length < count)
             Array.Resize(ref _orderValues, Math.Max(count, _orderValues.Length * 2));
+        if (_descriptions.Length < count)
+            Array.Resize(ref _descriptions, Math.Max(count, _descriptions.Length * 2));
     }
 
     private static ProcessRowViewModel CreateRow(in ProcessSample s) => new(

@@ -60,6 +60,9 @@ public sealed class ProcessCollector : IDisposable
     /// <summary>在采集线程上触发，只允许做「唤醒 UI」这种轻量动作。</summary>
     public event Action<ProcessSnapshot>? SnapshotReady;
 
+    /// <summary>枚举或解析失败时在采集线程触发；失败帧不进入 SnapshotSlot，界面保留上一份好数据。</summary>
+    public event Action<uint>? SampleFailed;
+
     public void Start() => _thread.Start();
 
     /// <summary>UI 右键“刷新”调用：唤醒采集线程立即采一次，不排队、不叠加。</summary>
@@ -107,10 +110,11 @@ public sealed class ProcessCollector : IDisposable
                 continue;
             }
 
-            ProcessSnapshot snapshot;
+            ProcessSnapshot? snapshot;
+            uint failureStatus = 0;
             try
             {
-                snapshot = CollectOnce();
+                snapshot = CollectOnce(out failureStatus);
             }
             catch (Exception ex)
             {
@@ -120,11 +124,16 @@ public sealed class ProcessCollector : IDisposable
                 continue;
             }
 
-            // 覆盖式发布：旧的还没被 UI 取走就由槽位归还缓冲
-            _slot.Publish(snapshot);
-
-            try { SnapshotReady?.Invoke(snapshot); }
-            catch { /* UI 正在退出 */ }
+            if (TryPublishSnapshot(_slot, snapshot))
+            {
+                try { SnapshotReady?.Invoke(snapshot!); }
+                catch { /* UI 正在退出 */ }
+            }
+            else
+            {
+                try { SampleFailed?.Invoke(failureStatus); }
+                catch { /* UI 正在退出 */ }
+            }
 
             if (manualRefresh)
             {
@@ -139,30 +148,43 @@ public sealed class ProcessCollector : IDisposable
         }
     }
 
-    private ProcessSnapshot CollectOnce()
+    internal static bool TryPublishSnapshot(SnapshotSlot slot, ProcessSnapshot? snapshot)
     {
+        if (snapshot is null)
+            return false;
+
+        // 覆盖式发布：旧的还没被 UI 取走就由槽位归还缓冲
+        slot.Publish(snapshot);
+        return true;
+    }
+
+    private ProcessSnapshot? CollectOnce(out uint failureStatus)
+    {
+        failureStatus = 0;
+
         // 采样点必须在枚举/解析/快照对象构造之前。不开启 --stats 时完全不测。
         long allocBefore = _logStats ? GC.GetAllocatedBytesForCurrentThread() : 0;
-
         long timestamp = Stopwatch.GetTimestamp();
-        double wallSeconds = _hasLastTimestamp
-            ? (timestamp - _lastTimestamp) / (double)Stopwatch.Frequency
-            : 0;
-        _lastTimestamp = timestamp;
-        _hasLastTimestamp = true;
 
         if (!_enumerator.SampleRaw(out RawProcessEntry[] raw, out int count, out uint status))
         {
-            // 枚举失败会让列表直接变空，正常运行（不带 --stats）也必须能查到原因。
-            // 1Hz 热路径不能刷屏：首次立即记一条，持续失败由策略压到 10 秒一条。
+            // 失败帧不发布、不释放槽位，保留最后一份好快照；1Hz 失败日志按策略节流。
+            failureStatus = status;
             if (_enumFailureLog.ShouldLogFailure(Environment.TickCount64))
                 Log.WriteLine($"[collector] 枚举失败 ntstatus=0x{status:X8}");
 
             if (_logStats)
                 Log.WriteLine($"[enum] ntstatus=0x{status:X8} 采样失败");
 
-            return ProcessSnapshot.Empty;
+            return null;
         }
+
+        // CPU 基线时间只在成功帧推进；失败帧不更新计数基线，也不推进时间基线。
+        double wallSeconds = _hasLastTimestamp
+            ? (timestamp - _lastTimestamp) / (double)Stopwatch.Frequency
+            : 0;
+        _lastTimestamp = timestamp;
+        _hasLastTimestamp = true;
 
         // 从失败里恢复只记一条，避免每帧都写日志。
         if (_enumFailureLog.OnSuccess())

@@ -1,3 +1,5 @@
+using TaskMgrLite.ViewModels;
+
 namespace TaskMgrLite.Core;
 
 /// <summary>
@@ -192,6 +194,42 @@ public static partial class SelfTest
 
             CollapseState.Prune(collapsed, isDead);
             True(collapsed.Count <= alive.Count, $"collapsed <= alive at tick {tick}");
+        }
+    }
+
+    private static void ViewModelToggleExpandedCollapsesAndExpands()
+    {
+        var vm = new MainViewModel(useRealData: false, stats: false, probeExit: false);
+        try
+        {
+            vm.RequestRefresh();
+
+            ProcessRowViewModel? parent = null;
+            foreach (ProcessRowViewModel r in vm.Rows)
+            {
+                if (r.HasChildren && r.IsExpanded)
+                {
+                    parent = r;
+                    break;
+                }
+            }
+            True(parent is not null, "fake data has an expanded parent with children");
+            if (parent is null) return;
+
+            int expandedRows = vm.Rows.Count;
+            vm.ToggleExpanded(parent);
+            True(!parent.IsExpanded, "toggle collapses expanded row");
+            True(vm.Rows.Count < expandedRows, "collapse removes visible rows");
+            foreach (ProcessRowViewModel r in vm.Rows)
+                True(r.ParentPid != parent.Pid, "collapsed parent has no visible direct children");
+
+            vm.ToggleExpanded(parent);
+            True(parent.IsExpanded, "second toggle expands collapsed row");
+            Equal(expandedRows, vm.Rows.Count, "expand restores visible row count");
+        }
+        finally
+        {
+            vm.Dispose();
         }
     }
 }

@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -31,7 +29,6 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _uiTimer;
     private readonly object _gate = new();
-    private readonly ManualResetEventSlim _stop = new(false);
 
     private readonly double[] _cpuSamples = new double[HistoryLength];
     private readonly double[] _diskReadSamples = new double[HistoryLength];
@@ -40,8 +37,8 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     private readonly double[] _txSamples = new double[HistoryLength];
     private readonly double[] _gpuSamples = new double[HistoryLength];
 
-    private MetricsCollector? _collector;
-    private Thread? _thread;
+    private MetricsSession? _session;
+    private long _sessionGeneration;
     private MetricsSnapshot _latest;
     private long _appliedSequence;
     private bool _isActive;
@@ -181,19 +178,25 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
 
         _appliedSequence = 0;
         ResetHistory();
-        _latest = default;
+        long generation = ++_sessionGeneration;
+        lock (_gate)
+            _latest = default;
 
-        _collector = new MetricsCollector();
-        _stop.Reset();
-
-        _thread = new Thread(Loop)
-        {
-            IsBackground = true,
-            Name = "TaskMgrLite.Metrics",
-            Priority = ThreadPriority.BelowNormal
-        };
-
-        _thread.Start();
+        var collector = new MetricsCollector();
+        var session = new MetricsSession(
+            collector.Sample,
+            snapshot =>
+            {
+                lock (_gate)
+                {
+                    // 旧会话退出前若还有一帧迟到结果，不允许覆盖新会话的快照。
+                    if (generation == _sessionGeneration)
+                        _latest = snapshot;
+                }
+            },
+            collector.Dispose);
+        _session = session;
+        session.Start();
         _uiTimer.Start();
         StatusText = "1 Hz 采集 · 1 s 刷新 · 60 秒窗口";
         Log.WriteLine("[perf] activate");
@@ -216,67 +219,15 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsActive));
 
         _uiTimer.Stop();
-        _stop.Set();
+        _sessionGeneration++;
 
-        Thread? thread = _thread;
-        _thread = null;
+        MetricsSession? session = _session;
+        _session = null;
 
-        if (thread is { IsAlive: true })
-            thread.Join(2000);
-
-        // Join 超时说明采集线程可能还在用非托管缓冲，宁可一次性泄漏也不要 UAF。
-        bool workerExited = thread is null || !thread.IsAlive;
-        if (workerExited)
-        {
-            _collector?.Dispose();
-            _collector = null;
-        }
-
+        // Stop() 只发取消信号，Join 和资源释放在会话自己的后台线程完成，不阻塞 UI。
+        session?.Stop();
         StatusText = "已停止";
-        Log.WriteLine($"[perf] deactivate joined={workerExited}");
-    }
-
-    private void Loop()
-    {
-        MetricsCollector? collector = _collector;
-        if (collector is null)
-            return;
-
-        Log.WriteLine("[perf] loop start");
-        var clock = Stopwatch.StartNew();
-        long next = 0;
-
-        while (!_stop.IsSet)
-        {
-            long now = clock.ElapsedMilliseconds;
-
-            if (now < next)
-            {
-                _stop.Wait((int)Math.Min(next - now, 200));
-                continue;
-            }
-
-            MetricsSnapshot snapshot;
-
-            try
-            {
-                snapshot = collector.Sample();
-            }
-            catch
-            {
-                next = now + TickMs;
-                continue;
-            }
-
-            lock (_gate)
-                _latest = snapshot;
-
-            next += TickMs;
-            if (now - next > 2000)
-                next = now + TickMs;
-        }
-
-        Log.WriteLine("[perf] loop exit");
+        Log.WriteLine("[perf] deactivate requested");
     }
 
     private void OnUiTick(object? sender, EventArgs e)
@@ -457,10 +408,6 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         Deactivate();
         _disposed = true;
         _uiTimer.Tick -= OnUiTick;
-
-        // Join 超时时采集线程仍可能碰 _stop / 非托管缓冲；宁可一次性泄漏。
-        if (_collector is null)
-            _stop.Dispose();
     }
 }
 

@@ -217,11 +217,13 @@ public sealed class TreeFlattener
     {
         string query = options.Filter!;
         NodeOrderValues[]? values = options.Values;
+        string?[]? descriptions = options.FilterDescriptions;
 
         for (int i = 0; i < count; i++)
         {
             string name = values is not null && i < values.Length ? values[i].Name : string.Empty;
-            _included[i] = ProcessFilter.Matches(name, nodes[i].Key.Pid, query) ? (byte)1 : (byte)0;
+            string? description = descriptions is not null && i < descriptions.Length ? descriptions[i] : null;
+            _included[i] = ProcessFilter.Matches(name, nodes[i].Key.Pid, description, query) ? (byte)1 : (byte)0;
         }
     }
 

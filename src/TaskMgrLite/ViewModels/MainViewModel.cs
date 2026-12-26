@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -38,6 +37,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // ---- 详情懒加载 + 统计 ----
     private readonly RowDetailsLoader _details;
+    private readonly FileDescriptionService? _fileDescriptions;
     private readonly ProcessStatsReporter _stats;
 
     // ---- Round 3：结束进程 ----
@@ -104,6 +104,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         View.Filter = FilterRow;
 
         _details = new RowDetailsLoader(_dispatcher, _table, UseRealData);
+        _fileDescriptions = useRealData ? new FileDescriptionService(_dispatcher, _table.Contains, OnDescriptionsChanged) : null;
         _stats = new ProcessStatsReporter(_selfPid);
 
         ShowProcessesCommand = new RelayCommand(ShowProcesses);
@@ -203,6 +204,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         FilterApplied?.Invoke(this, EventArgs.Empty);
     }
 
+    // 后台描述补齐后重算搜索：树形增量同步 Rows，平铺只刷 View；非搜索态无需刷新。
+    private void OnDescriptionsChanged()
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(_appliedSearchText)) return;
+        if (IsTreeMode) RebuildFromCurrentNodes(); else View.Refresh();
+        RefreshStatusText();
+        OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(IsEmptySearchResult));
+    }
+
     public string StatusText
     {
         get => _statusText;
@@ -263,7 +274,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         _collector = new ProcessCollector(logStats: _statsEnabled);
         _collector.SnapshotReady += OnSnapshotReady;
+        _collector.SampleFailed += OnSampleFailed;
         _collector.Start();
+    }
+
+    private void OnSampleFailed(uint status)
+    {
+        try
+        {
+            _dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (!_disposed)
+                    StatusText = $"采样失败：NTSTATUS 0x{status:X8}（保留上次数据）";
+            }));
+        }
+        catch
+        {
+            // Dispatcher 关闭时不影响采集线程退出。
+        }
     }
 
     private void OnSnapshotReady(ProcessSnapshot snapshot)
@@ -304,14 +332,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void ApplySnapshot(ProcessSnapshot snapshot)
     {
         int count = snapshot.Count;
-        if (count == 0)
-        {
-            StatusText = "采样失败：NTSTATUS 非 0";
-            return;
-        }
-
         ProcessSample[] buffer = snapshot.Buffer;
         _table.BeginSnapshot(buffer, count);
+        _fileDescriptions?.EnqueueFromSnapshot(buffer, count);
 
         // 端口视图可见时，从这一帧不可变快照发布一份身份快照（创建时间 + 名字）。
         // 只在 1Hz 快照应用时做一次；2Hz 端口帧的后台线程通过 Volatile.Read 读取，
@@ -325,6 +348,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             ProcessRowViewModel row = _deadRows[i];
             _details.Forget(row.KeyStruct);
+            _fileDescriptions?.Forget(row.KeyStruct);
             Rows.Remove(row);   // 树模式下不可见时是空操作
         }
 
@@ -351,18 +375,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             _firstApplied = true;
             TaskMgrLite.Diagnostics.StartupProbe.MarkDataReady();
-
             if (_statsEnabled)
-            {
-                try
-                {
-                    Process[] procs = Process.GetProcesses();
-                    int managed = procs.Length;
-                    foreach (Process p in procs) p.Dispose();
-                    Log.WriteLine($"[real] first-snapshot rows={_table.Count} managed={managed}");
-                }
-                catch { /* 交叉验证失败不影响主流程 */ }
-            }
+                _stats.LogFirstSnapshotCrossCheck(_table.Count);
         }
     }
 
@@ -440,28 +454,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void ShowProcesses()
     {
-        if (_section == MainSection.Processes)
-            return;
-
+        if (_section == MainSection.Processes) return;
         _section = MainSection.Processes;
         _network?.Deactivate();
-
         OnPropertyChanged(nameof(IsProcessView));
         OnPropertyChanged(nameof(IsNetworkView));
     }
 
     private void ShowNetwork()
     {
-        if (_section == MainSection.Network)
-            return;
-
+        if (_section == MainSection.Network) return;
         _section = MainSection.Network;
-
-        if (UseRealData)
-            NetworkVM.Activate();
-        else
-            NetworkVM.ShowUnavailable("假数据模式不读取真实端口");
-
+        if (UseRealData) NetworkVM.Activate();
+        else NetworkVM.ShowUnavailable("假数据模式不读取真实端口");
         OnPropertyChanged(nameof(IsProcessView));
         OnPropertyChanged(nameof(IsNetworkView));
     }
@@ -476,16 +481,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Volatile.Read(ref _identitySnapshot) ?? EmptyIdentitySnapshot;
 
     /// <summary>从当前快照发布一份身份快照（1Hz，端口视图可见时），供上面的 Volatile.Read 读取。</summary>
-    private void PublishIdentitySnapshot(ProcessSnapshot snapshot)
-    {
-        var map = new Dictionary<uint, ProcessIdentitySample>(snapshot.Count);
-        ProcessSample[] buffer = snapshot.Buffer;
-
-        for (int i = 0; i < snapshot.Count; i++)
-            map[buffer[i].Pid] = new ProcessIdentitySample(buffer[i].CreateTime, buffer[i].Name);
-
-        Volatile.Write(ref _identitySnapshot, map);
-    }
+    private void PublishIdentitySnapshot(ProcessSnapshot snapshot) =>
+        Volatile.Write(ref _identitySnapshot, PortOwnerIdentity.CaptureKnownProcesses(snapshot));
 
     public void Dispose()
     {
@@ -498,7 +495,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _searchDebounce.Stop();
         _details.Dispose();
         _stats.Dispose();
-        _collector?.Dispose();
+        _fileDescriptions?.Dispose();
+        if (_collector is not null)
+        {
+            _collector.SampleFailed -= OnSampleFailed;
+            _collector.Dispose();
+        }
     }
 
     // ---------------- 树 / 平铺 ----------------
@@ -512,14 +514,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void RebuildFromCurrentNodes(bool forceReset = false)
     {
-        _visibility.Rebuild(
-            _flattener,
-            _table.Nodes,
-            _table.NodeCount,
-            _viewMode,
-            _sort,
-            _table.OrderValues,
-            _appliedSearchText);
+        _table.SyncDescriptions(_fileDescriptions);
+        _visibility.Rebuild(_flattener, _table.Nodes, _table.NodeCount, _viewMode,
+            _sort, _table.OrderValues, _appliedSearchText, _table.Descriptions);
 
         List<FlatNode> desired = _visibility.Desired;
 
@@ -575,7 +572,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (!_table.Contains(key)) return;
 
         // 当前已折叠 → 目标展开；当前已展开 → 目标折叠。
-        SetExpanded(row, expand: !_visibility.Collapsed.Contains(key));
+        SetExpanded(row, expand: _visibility.Collapsed.Contains(key));
     }
 
     /// <summary>
@@ -715,9 +712,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     // ---------------- 过滤 ----------------
 
-    private bool FilterRow(object obj)
-    {
-        return obj is ProcessRowViewModel row &&
-               ProcessFilter.Matches(row.Name, row.Pid, _appliedSearchText);
-    }
+    private bool FilterRow(object obj) =>
+        obj is ProcessRowViewModel row &&
+        ProcessFilter.Matches(
+            row.Name, row.Pid, _fileDescriptions?.GetDescription(row.KeyStruct), _appliedSearchText);
 }

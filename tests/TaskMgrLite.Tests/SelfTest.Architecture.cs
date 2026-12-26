@@ -11,40 +11,16 @@ namespace TaskMgrLite.Core;
 /// </summary>
 public static partial class SelfTest
 {
-    private const string CoreNamespacePrefix = "TaskMgrLite.Core.";
-
     private static void CoreDoesNotReferenceUiTypes()
     {
         var offenders = new StringBuilder();
 
-        foreach (Type type in typeof(SelfTest).Assembly.GetTypes())
-        {
-            if (type.FullName is null ||
-                !type.FullName.StartsWith(CoreNamespacePrefix, StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            // 自检套件本身按设计直接构造 ViewModel 并断言它们的公开结果；
-            // 它是测试入口而不是运行时代码，所以不参与分层检查。
-            if (BelongsToSelfTest(type))
-                continue;
-
+        // 生产纯逻辑已下沉到独立 TaskMgrLite.Core.dll（含 TaskMgrLite.Interop 命名空间），
+        // 不能扫测试程序集——测试程序集本身允许引用 ViewModel。
+        foreach (Type type in typeof(ProcessCollector).Assembly.GetTypes())
             CollectUiReferences(type, offenders);
-        }
 
         True(offenders.Length == 0, offenders.ToString());
-    }
-
-    private static bool BelongsToSelfTest(Type type)
-    {
-        for (Type? current = type; current is not null; current = current.DeclaringType)
-        {
-            if (current == typeof(SelfTest))
-                return true;
-        }
-
-        return false;
     }
 
     private static void CollectUiReferences(Type type, StringBuilder offenders)

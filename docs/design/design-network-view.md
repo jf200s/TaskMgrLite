@@ -291,7 +291,7 @@ public void ShowNetwork()
 ```
 
 列头排序用阶段 C 的路由事件，复用现有 `GridViewColumnHeader.Click` 模式；
-端口列的排序属性是 `Protocol / LocalEndpoint / RemoteEndpoint / State / Pid / ProcessName`。
+端口列的排序属性是 `Protocol / LocalPort / RemotePort / State / Pid / ProcessName`（本地/远程地址按解析后的数值端口排序，避免 `"10000"` 排在 `"80"` 前）。
 搜索走 `Network.SearchText` 的 150ms 防抖，过滤在 `ICollectionView` 上做，不重建集合。
 `NavButton` 需要新增一个最小样式（选中态可用 `Tag` + DataTrigger，或两个 ToggleButton
 绑定 `IsProcessView/IsNetworkView`），不引入新的控件库。

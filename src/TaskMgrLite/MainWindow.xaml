@@ -155,7 +155,7 @@
                 <TextBox Grid.Column="1"
                          x:Name="SearchBox"
                          Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                         ToolTip="按进程名或 PID 过滤"
+                         ToolTip="按进程名、文件描述或 PID 过滤"
                          VerticalAlignment="Center" />
 
                 <TextBlock Grid.Column="2"
@@ -387,7 +387,7 @@
         </ListView>
 
         <!-- 搜索无匹配时给出明确空态，而不是让列表看起来像坏了 -->
-        <TextBlock Text="没有匹配的进程（按映像名称或 PID 匹配）"
+        <TextBlock Text="没有匹配的进程（按映像名称、文件描述或 PID 匹配）"
                    Foreground="{StaticResource TextMuted}"
                    FontSize="13"
                    HorizontalAlignment="Center"
