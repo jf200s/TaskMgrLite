@@ -98,9 +98,18 @@ $tests = '.\tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Test
 
 CI 的必过任务只执行文件规模检查、主程序和测试工程构建以及 `--selftest`；四个诊断参数依赖真实性能与系统信息，在 Actions 里通过 `workflow_dispatch` 手动触发。
 
+自检本身是否有效（不是“永远假绿”）可用自检负对照脚本单独验证：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test-negative-control.ps1
+# 只跑名称匹配正则的用例：-Filter '^command-line-'
+```
+
+脚本先做 clean build 并确认 `--selftest` 全绿，再逐例临时改写 `src/TaskMgrLite.Core/` 生产源码、重新 `dotnet build`，要求测试进程非零退出且输出匹配对应的 `[test] FAIL  <用例名>:`（编译失败判该例失败、绝不跑旧 exe），并在 `finally` 中写回原始字节、校验 SHA256；全部结束后重建再跑全绿自检，同时核对 `git status --porcelain` 与开始前完全一致。日志和 `summary.json` 默认写到 `%TEMP%\TaskMgrLite\negative-control\`（可用 `-OutDir` 指定），不污染工作区。因为每例都要改源码并重编译（全量约半分钟），它默认不接进日常快速门禁 `scripts/check.ps1`，按需手动运行。
+
 ## 使用说明
 
-- **搜索**：顶部搜索框按进程名或 PID 过滤，150ms 防抖；树形下只由匹配的进程重建树，父进程不匹配的行升为根、深度从 0 起算，折叠状态保留，清空搜索后恢复原状；平铺下靠视图过滤隐藏行。
+- **搜索**：顶部搜索框按映像名、文件描述或 PID 过滤（平铺和树形同一口径），150ms 防抖；文件描述由独立后台线程按 `ProcKey` 预加载并按 exe 路径去重缓存，补齐后仅在搜索生效时合并刷新；树形下只由匹配的进程重建树，父进程不匹配的行升为根、深度从 0 起算，折叠状态保留，清空搜索后恢复原状；平铺下靠视图过滤隐藏行。
 - **树形 / 平铺**：右上角按钮显示下一步动作（切到平铺 / 切到树形）。树形下点 ▾ / ▸ 展开或折叠；选中行后按 Left 折叠、Right 展开。
 - **排序**：数值列（PID、CPU、内存、句柄等）首次点击降序，名称升序；列头 ▲/▼ 使用 Accent 色。树形下点列头就地重排同级、箭头不再变暗；没有排序列时同级按名称（忽略大小写）、PID 稳定排序。命令行是懒加载，不支持排序，点击会提示。
 - **详情面板**：选中任意行，底部显示名称、PID、父 PID、启动时间、用户名、完整路径和命令行。

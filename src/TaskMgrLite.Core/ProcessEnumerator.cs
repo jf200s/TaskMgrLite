@@ -78,23 +78,27 @@ public sealed unsafe class ProcessEnumerator : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        status = QueryWithRetry();
+        status = QueryWithRetry(out int writtenLength);
 
-        if (status != NativeMethods.STATUS_SUCCESS)
+        if (status != NativeMethods.STATUS_SUCCESS ||
+            !TryParseInto(_buffer, writtenLength, ref _entries, out count))
         {
+            if (status == NativeMethods.STATUS_SUCCESS)
+                status = NativeMethods.STATUS_INVALID_PARAMETER;
+
             entries = _entries;
             count = 0;
             return false;
         }
 
-        count = ParseInto(ref _entries);
         entries = _entries;
         return true;
     }
 
-    private uint QueryWithRetry()
+    private uint QueryWithRetry(out int writtenLength)
     {
         uint status = 0;
+        writtenLength = 0;
 
         for (int attempt = 0; attempt < MaxGrowAttempts; attempt++)
         {
@@ -105,7 +109,13 @@ public sealed unsafe class ProcessEnumerator : IDisposable
                 out int returnLength);
 
             if (status == NativeMethods.STATUS_SUCCESS)
+            {
+                if (returnLength < HeaderSize || returnLength > _capacity)
+                    return NativeMethods.STATUS_INVALID_PARAMETER;
+
+                writtenLength = returnLength;
                 return status;
+            }
 
             bool canGrow =
                 status == NativeMethods.STATUS_INFO_LENGTH_MISMATCH ||
@@ -130,54 +140,61 @@ public sealed unsafe class ProcessEnumerator : IDisposable
         return status;
     }
 
-    private int ParseInto(ref RawProcessEntry[] entries) =>
-        ParseInto(_buffer, _capacity, ref entries);
-
     /// <summary>
-    /// 全项目唯一的 unsafe 解析入口。任何字段读取前必须确认：
-    ///   - 当前 entry 的完整 HeaderSize 在缓冲区内；
-    ///   - NextEntryOffset 要么是 0，要么不小于 HeaderSize；
-    ///   - ImageName.Buffer 和 ImageName.Length 落在缓冲区内。
-    /// internal + 显式 buffer/capacity 便于测试工程构造畸形缓冲。
+    /// 全项目唯一的 unsafe 解析入口，writtenLength 必须是内核本次实际写入的字节数（不是缓冲容量）。
+    /// 只接受 nextOffset == 0 正常收尾的完整链；任何截断、奇数名称长度、未对齐或越界偏移都整帧判失败，
+    /// 由调用方保留上一份好快照，避免把半截进程表当成成功帧发布。
     /// </summary>
-    internal static unsafe int ParseInto(
+    internal static unsafe bool TryParseInto(
         IntPtr buffer,
-        int capacity,
-        ref RawProcessEntry[] entries)
+        int writtenLength,
+        ref RawProcessEntry[] entries,
+        out int count)
     {
-        if (buffer == IntPtr.Zero || capacity < HeaderSize)
-            return 0;
+        count = 0;
+        if (buffer == IntPtr.Zero || writtenLength < HeaderSize)
+            return false;
 
-        int count = 0;
-        byte* start = (byte*)buffer;
-        byte* end = start + capacity;
-        byte* p = start;
-        int guard = 0;
+        ulong baseAddress = (ulong)buffer;
+        long offset = 0;
 
-        while (true)
+        while (offset < writtenLength)
         {
-            if (++guard > 100_000) break;
+            if (writtenLength - offset < HeaderSize)
+                return false;
 
-            // 整个固定头必须可读，再做任何偏移读取。
-            if (p < start || end - p < HeaderSize) break;
-
-            if (count == entries.Length)
-                Array.Resize(ref entries, entries.Length * 2);
+            byte* p = (byte*)buffer + offset;
 
             uint nextOffset = *(uint*)(p + OffNextEntryOffset);
             int nameByteLength = *(ushort*)(p + OffImageNameLength);
             nint namePointer = *(nint*)(p + OffImageNameBuffer);
 
-            if (namePointer != 0 && nameByteLength > 0)
+            if ((nameByteLength & 1) != 0)
+                return false;
+
+            if (nameByteLength > 0)
             {
-                long offset = namePointer - (nint)start;
-                if (offset < 0 || offset > capacity || nameByteLength > capacity - offset)
-                {
-                    // 脏数据/结构漂移：不要把这个指针交给后续 MaterializeName。
-                    namePointer = 0;
-                    nameByteLength = 0;
-                }
+                ulong address = (ulong)namePointer;
+                if (address < baseAddress)
+                    return false;
+
+                ulong delta = address - baseAddress;
+                if (delta > (ulong)writtenLength || (ulong)nameByteLength > (ulong)writtenLength - delta)
+                    return false;
             }
+            else
+            {
+                namePointer = IntPtr.Zero;
+            }
+
+            if (nextOffset != 0 &&
+                (nextOffset < HeaderSize || (nextOffset & 7) != 0 || nextOffset > writtenLength - offset))
+            {
+                return false;
+            }
+
+            if (count == entries.Length)
+                Array.Resize(ref entries, Math.Max(16, entries.Length * 2));
 
             entries[count++] = new RawProcessEntry(
                 Pid: (uint)(*(nint*)(p + OffUniqueProcessId)),
@@ -192,12 +209,13 @@ public sealed unsafe class ProcessEnumerator : IDisposable
                 NamePointer: namePointer,
                 NameByteLength: nameByteLength);
 
-            if (nextOffset == 0) break;
-            if (nextOffset < HeaderSize) break;   // 指向自己/固定头内部，防御性中止
-            p += nextOffset;
+            if (nextOffset == 0)
+                return true;
+
+            offset += nextOffset;
         }
 
-        return count;
+        return false;
     }
 
     public void Dispose()

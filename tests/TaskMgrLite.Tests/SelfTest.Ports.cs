@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Threading;
 using TaskMgrLite.ViewModels;
 
 namespace TaskMgrLite.Core;
@@ -233,6 +234,58 @@ public static partial class SelfTest
 
         Equal(1, resolved.Count, "one resolved entry for the repeated pid");
         Equal(1, queriedPids.Count, "distinct pid queried exactly once despite three rows");
+    }
+
+    private static void PortSortUsesNumericPort()
+    {
+        var vm = new NetworkViewModel(
+            Dispatcher.CurrentDispatcher,
+            static () => new Dictionary<uint, ProcessIdentitySample>(),
+            static (uint pid, out long createTime) => { createTime = 0; return false; });
+
+        try
+        {
+            PortEntry[] entries =
+            {
+                PortEntryOf("TCP4", "127.0.0.1:10000", "1.1.1.1:9000", "LISTEN", 1, 10000, 9000),
+                PortEntryOf("TCP4", "127.0.0.1:80", "1.1.1.1:443", "LISTEN", 2, 80, 443),
+                PortEntryOf("TCP4", "127.0.0.1:443", "1.1.1.1:10000", "LISTEN", 3, 443, 10000)
+            };
+            foreach (PortEntry entry in entries)
+                vm.Rows.Add(new NetworkPortRowViewModel(entry, "p"));
+
+            vm.ApplySort(nameof(NetworkPortRowViewModel.LocalPort), ListSortDirection.Ascending);
+            int[] localAscending = vm.View.Cast<NetworkPortRowViewModel>().Select(r => (int)r.LocalPort).ToArray();
+            True(localAscending.SequenceEqual(new[] { 80, 443, 10000 }), "local ports sort numerically ascending");
+
+            vm.ToggleSort(nameof(NetworkPortRowViewModel.LocalPort));
+            int[] localDescending = vm.View.Cast<NetworkPortRowViewModel>().Select(r => (int)r.LocalPort).ToArray();
+            True(localDescending.SequenceEqual(new[] { 10000, 443, 80 }), "local ports toggle to numeric descending");
+
+            vm.ApplySort(nameof(NetworkPortRowViewModel.RemotePort), ListSortDirection.Ascending);
+            int[] remoteAscending = vm.View.Cast<NetworkPortRowViewModel>().Select(r => (int)r.RemotePort).ToArray();
+            True(remoteAscending.SequenceEqual(new[] { 443, 9000, 10000 }), "remote ports sort numerically ascending");
+        }
+        finally
+        {
+            vm.Dispose();
+        }
+    }
+
+    private static void PortKnownProcessesMapUsesCreateTimeAndName()
+    {
+        var buffer = new ProcessSample[4];
+        buffer[0] = new ProcessSample(10, 4, 500, 0, 0, 0, 0, 0, 0, 0, "chrome.exe");
+        buffer[1] = new ProcessSample(20, 4, 900, 0, 0, 0, 0, 0, 0, 0, "svchost.exe");
+        var snapshot = new ProcessSnapshot(buffer, 2, 1, 1, _ => { });
+
+        Dictionary<uint, ProcessIdentitySample> map = PortOwnerIdentity.CaptureKnownProcesses(snapshot);
+        snapshot.Release();
+
+        Equal(2, map.Count, "identity map respects count not buffer length");
+        Equal(500, (int)map[10].CreateTime, "create time captured");
+        EqualText("chrome.exe", map[10].Name, "process name captured");
+        Equal(900, (int)map[20].CreateTime, "second entry create time");
     }
 
     private static PortEntry PortEntryOf(

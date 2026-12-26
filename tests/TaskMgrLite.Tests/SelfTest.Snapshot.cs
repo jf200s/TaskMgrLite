@@ -150,11 +150,85 @@ public static partial class SelfTest
         True(slot.Take() is null, "discard clears slot");
     }
 
+    private static void FailedSampleKeepsLastSnapshot()
+    {
+        int released = 0;
+        ProcessSnapshot Make(long seq) => new(
+            new ProcessSample[1], 1, seq, seq,
+            _ => released++);
+
+        var slot = new SnapshotSlot();
+        ProcessSnapshot first = Make(1);
+
+        True(ProcessCollector.TryPublishSnapshot(slot, first), "first frame published");
+        True(!ProcessCollector.TryPublishSnapshot(slot, null), "failed frame rejected");
+        ProcessSnapshot? taken = slot.Take();
+        True(ReferenceEquals(taken, first), "failed frame did not replace slot snapshot");
+        Equal(0, released, "failed frame did not release retained snapshot");
+        taken!.Release();
+
+        ProcessSnapshot second = Make(2);
+        slot.Publish(second);
+        True(!ProcessCollector.TryPublishSnapshot(slot, null), "failed frame rejected with occupied slot");
+        True(ReferenceEquals(slot.Take(), second), "occupied slot still returns good snapshot");
+        second.Release();
+        Equal(2, released, "each snapshot released once");
+    }
+
+    private static void MetricsSessionStopsWithoutBlockingCaller()
+    {
+        var entered = new ManualResetEventSlim(false);
+        var release = new ManualResetEventSlim(false);
+        int disposed = 0;
+        int published = 0;
+
+        var session = new MetricsSession(
+            () =>
+            {
+                entered.Set();
+                release.Wait(5000);
+                return default;
+            },
+            _ => Interlocked.Increment(ref published),
+            () => Interlocked.Increment(ref disposed),
+            tickMs: 10);
+
+        try
+        {
+            session.Start();
+            True(entered.Wait(2000), "worker entered blocking sample");
+
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            session.Stop();
+            long stopMs = clock.ElapsedMilliseconds;
+
+            True(stopMs < 200, $"Stop() blocked caller for {stopMs}ms");
+            Equal(0, Volatile.Read(ref disposed), "resources not disposed while worker still blocked");
+            release.Set();
+
+            True(SpinWait.SpinUntil(() => Volatile.Read(ref disposed) == 1, 3000),
+                "resources disposed after worker exits");
+            Equal(0, Volatile.Read(ref published), "result finishing after Stop is not published");
+
+            session.Stop();
+            Thread.Sleep(50);
+            Equal(1, Volatile.Read(ref disposed), "Stop is idempotent");
+        }
+        finally
+        {
+            release.Set();
+            entered.Dispose();
+            release.Dispose();
+        }
+    }
+
     private static void ParseIntoBounds()
     {
         const int header = ProcessEnumerator.HeaderSize;
-        const int nameOffset = header;
-        const int capacity = header + 32;
+        const int secondOffset = header;
+        const int namesOffset = header * 2;
+        const int writtenLength = namesOffset + 8;
+        const int capacity = header * 4;
 
         IntPtr buffer = Marshal.AllocHGlobal(capacity);
 
@@ -162,47 +236,63 @@ public static partial class SelfTest
         {
             Marshal.Copy(new byte[capacity], 0, buffer, capacity);
 
-            // One valid header with a name buffer inside the allocation.
-            Marshal.WriteInt32(buffer, 0x00, 0);          // NextEntryOffset
-            Marshal.WriteInt32(buffer, 0x04, 3);          // ThreadCount
-            Marshal.WriteInt64(buffer, 0x08, 111);        // WorkingSetPrivate
-            Marshal.WriteInt64(buffer, 0x20, 222);        // CreateTime
-            Marshal.WriteInt16(buffer, 0x38, 4);          // ImageName.Length bytes
-            Marshal.WriteIntPtr(buffer, 0x40, IntPtr.Add(buffer, nameOffset));
-            Marshal.WriteIntPtr(buffer, 0x50, (IntPtr)123); // Pid
-            Marshal.WriteIntPtr(buffer, 0x58, (IntPtr)4);   // ParentPid
-            Marshal.WriteInt32(buffer, 0x60, 77);         // HandleCount
-            Marshal.WriteInt64(buffer, 0x90, 333);        // WorkingSet
-            Marshal.WriteInt16(buffer, nameOffset, (short)'a');
-            Marshal.WriteInt16(buffer, nameOffset + 2, (short)'b');
-
-            var entries = new RawProcessEntry[1];
-            int count = ProcessEnumerator.ParseInto(buffer, capacity, ref entries);
-
-            Equal(1, count, "valid entry count");
-            Equal(123, (int)entries[0].Pid, "parsed pid");
-            Equal(4, (int)entries[0].ParentPid, "parsed parent");
-            Equal(222, (int)entries[0].CreateTime, "parsed create time");
-            Equal(4, entries[0].NameByteLength, "parsed name length");
-            True(entries[0].NamePointer == IntPtr.Add(buffer, nameOffset), "parsed name pointer");
-
-            // Header truncated: no field may be read.
-            var shortEntries = new RawProcessEntry[1];
-            Equal(0, ProcessEnumerator.ParseInto(buffer, header - 1, ref shortEntries), "truncated header");
-
-            // Name pointer outside the buffer must be zeroed.
-            Marshal.WriteIntPtr(buffer, 0x40, IntPtr.Add(buffer, capacity));
-            var dirtyEntries = new RawProcessEntry[1];
-            Equal(1, ProcessEnumerator.ParseInto(buffer, capacity, ref dirtyEntries), "dirty name entry");
-            Equal(0, dirtyEntries[0].NameByteLength, "dirty name length zeroed");
-            True(dirtyEntries[0].NamePointer == IntPtr.Zero, "dirty name pointer zeroed");
-
-            // NextEntryOffset pointing inside the fixed header must stop the walk.
-            Marshal.WriteIntPtr(buffer, 0x40, IntPtr.Add(buffer, nameOffset));
+            // 两条记录链：0 -> header -> 结束；名称放在两条固定头之后。
+            Marshal.WriteInt32(buffer, 0x00, header);       // NextEntryOffset 0x100（8 字节对齐）
+            Marshal.WriteInt32(buffer, 0x04, 3);
+            Marshal.WriteInt64(buffer, 0x20, 222);
             Marshal.WriteInt16(buffer, 0x38, 4);
+            Marshal.WriteIntPtr(buffer, 0x40, IntPtr.Add(buffer, namesOffset));
+            Marshal.WriteIntPtr(buffer, 0x50, (IntPtr)123);
+            Marshal.WriteIntPtr(buffer, 0x58, (IntPtr)4);
+            Marshal.WriteInt32(buffer, 0x60, 77);
+
+            IntPtr second = IntPtr.Add(buffer, secondOffset);
+            Marshal.WriteInt32(second, 0x00, 0);
+            Marshal.WriteInt32(second, 0x04, 1);
+            Marshal.WriteInt64(second, 0x20, 333);
+            Marshal.WriteInt16(second, 0x38, 2);
+            Marshal.WriteIntPtr(second, 0x40, IntPtr.Add(buffer, namesOffset + 4));
+            Marshal.WriteIntPtr(second, 0x50, (IntPtr)456);
+            Marshal.WriteIntPtr(second, 0x58, (IntPtr)123);
+
+            Marshal.WriteInt16(buffer, namesOffset, (short)'a');
+            Marshal.WriteInt16(buffer, namesOffset + 2, (short)'b');
+            Marshal.WriteInt16(buffer, namesOffset + 4, (short)'c');
+
+            var entries = new RawProcessEntry[0];
+            True(ProcessEnumerator.TryParseInto(buffer, writtenLength, ref entries, out int count), "valid chain accepted");
+            Equal(2, count, "valid entry count");
+            Equal(123, (int)entries[0].Pid, "parsed pid");
+            Equal(456, (int)entries[1].Pid, "second parsed pid");
+            Equal(4, entries[0].NameByteLength, "parsed name length");
+            True(entries[0].NamePointer == IntPtr.Add(buffer, namesOffset), "parsed name pointer");
+
+            // writtenLength 是内核实际写入字节数：名称虽然在分配容量内，但在 writtenLength 外也必须拒绝。
+            True(!ProcessEnumerator.TryParseInto(buffer, namesOffset, ref entries, out int outCount),
+                "name beyond writtenLength rejected");
+            Equal(0, outCount, "failed parse reports zero count");
+
+            True(!ProcessEnumerator.TryParseInto(buffer, header - 1, ref entries, out _), "truncated header rejected");
+
+            // 奇数名称字节数不是合法 UTF-16。
+            Marshal.WriteInt16(buffer, 0x38, 3);
+            True(!ProcessEnumerator.TryParseInto(buffer, writtenLength, ref entries, out _), "odd name length rejected");
+            Marshal.WriteInt16(buffer, 0x38, 4);
+
+            // 名称指针越过 writtenLength 时整帧判失败。
+            Marshal.WriteIntPtr(buffer, 0x40, IntPtr.Add(buffer, writtenLength));
+            True(!ProcessEnumerator.TryParseInto(buffer, writtenLength, ref entries, out _), "out-of-range name pointer rejected");
+            Marshal.WriteIntPtr(buffer, 0x40, IntPtr.Add(buffer, namesOffset));
+
+            // 非 8 字节对齐的 nextOffset（0x104）和指向固定头内部的 nextOffset（0x10）都整帧拒绝。
+            Marshal.WriteInt32(buffer, 0x00, header + 4);
+            True(!ProcessEnumerator.TryParseInto(buffer, writtenLength, ref entries, out _), "unaligned next offset rejected");
             Marshal.WriteInt32(buffer, 0x00, 0x10);
-            var badOffsetEntries = new RawProcessEntry[1];
-            Equal(1, ProcessEnumerator.ParseInto(buffer, capacity, ref badOffsetEntries), "bad next offset stops after one");
+            True(!ProcessEnumerator.TryParseInto(buffer, writtenLength, ref entries, out _), "short next offset rejected");
+
+            // nextOffset 指向 writtenLength 之后也不能按部分成功返回。
+            Marshal.WriteInt32(buffer, 0x00, header * 4);
+            True(!ProcessEnumerator.TryParseInto(buffer, writtenLength, ref entries, out _), "next offset beyond writtenLength rejected");
         }
         finally
         {

@@ -43,6 +43,7 @@ public static partial class SelfTest
         Check("selection moves to collapsed ancestor", SelectionMovesToCollapsedAncestor);
         Check("selection stays outside collapsed subtree", SelectionStaysOutsideCollapsedSubtree);
         Check("collapse set supports explicit expand", CollapseSetExplicit);
+        Check("vm toggle expanded collapses and expands", ViewModelToggleExpandedCollapsesAndExpands);
         Check("leaf explicit expand is rejected", LeafExplicitExpandRejected);
         Check("ui state round-trips", UiStateRoundTrip);
         Check("ui state rejects stale", UiStateRejectsStale);
@@ -59,6 +60,7 @@ public static partial class SelfTest
         Check("port owner identity rejects reused pid", PortOwnerIdentityRejectsReusedPid);
         Check("port owner identity excludes system pids", PortOwnerIdentityExcludesSystemPids);
         Check("port owner identity queries each distinct pid once", PortOwnerIdentityQueriesEachDistinctPidOnce);
+        Check("port known processes map captures identity", PortKnownProcessesMapUsesCreateTimeAndName);
         Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
         Check("sort next flips same key", SortNextFlipsSameKey);
         Check("sort next resets on new key", SortNextResetsOnNewKey);
@@ -70,6 +72,7 @@ public static partial class SelfTest
         Check("network port diff updates state without collection event", NetworkPortDiffStateOnly);
         Check("network port diff inserts and removes", NetworkPortDiffInsertRemove);
         Check("network port diff moves reordered rows", NetworkPortDiffReorder);
+        Check("network port sorts by numeric port", PortSortUsesNumericPort);
         Check("ok cache never expires", OkCacheNeverExpires);
         Check("negative cache expires at 30s", NegativeCacheExpiresAt30s);
         Check("error cache expires at 30s", ErrorCacheExpiresAt30s);
@@ -89,7 +92,19 @@ public static partial class SelfTest
         Check("kill report summarizes failures", KillReportSummarizesFailures);
         Check("lru cache evicts least recently used", LruCacheEvictsLeastRecentlyUsed);
         Check("command line unicode string parser", CommandLineUnicodeParser);
-        Check("search filter matches name and pid", SearchFilterMatches);
+        Check("search filter matches name description and pid", SearchFilterMatches);
+        Check("tree filter matches file description", TreeFilterMatchesFileDescription);
+        Check("tree filter with descriptions allocates nothing", TreeFilterWithDescriptionsAllocatesNothing);
+        Check("file description cache deduplicates paths and is bounded", FileDescriptionCacheDeduplicatesPaths);
+        Check("file description cache guards identity and access", FileDescriptionCacheGuardsIdentityAndAccess);
+        Check("file description native reads own process path", FileDescriptionNativeReadsOwnProcessPath);
+        Check("debug privilege non admin skips retry", DebugPrivilegeNonAdminSkipsRetry);
+        Check("debug privilege non access denied skips retry", DebugPrivilegeOtherErrorSkipsRetry);
+        Check("debug privilege first success does not enable", DebugPrivilegeFirstSuccessNoEnable);
+        Check("debug privilege admin access denied retries once", DebugPrivilegeAdminAccessDeniedRetriesOnce);
+        Check("debug privilege enable failure does not retry", DebugPrivilegeEnableFailureNoRetry);
+        Check("debug privilege enabled once across processes", DebugPrivilegeEnabledOnceAcrossProcesses);
+        Check("debug privilege native opener opens own process", DebugPrivilegeNativeOpenOwnProcess);
         Check("details status and display", DetailsStatusAndDisplay);
         Check("details error classification", DetailsErrorClassification);
         Check("file time formatting", FileTimeFormatting);
@@ -98,7 +113,11 @@ public static partial class SelfTest
         Check("collector dispose waits for worker", CollectorDisposeGuard);
         Check("command line buffer grows safely", CommandLineBufferGrow);
         Check("snapshot slot owns release", SnapshotSlotOwnership);
+        Check("failed sample keeps last snapshot", FailedSampleKeepsLastSnapshot);
+        Check("metrics session stop is non-blocking", MetricsSessionStopsWithoutBlockingCaller);
         Check("parse into validates bounds", ParseIntoBounds);
+        Check("process parser matches toolhelp oracle", ProcessParserMatchesReferenceOracle);
+        Check("oracle comparison rejects field mismatch", OracleComparisonRejectsFieldMismatch);
         Check("bulk visible sync resets once", BulkVisibleSync);
         Check("fake data never uses native lazy load", FakeDataNativeGuard);
         Check("tree default order is name then pid", TreeDefaultOrderIsNameThenPid);

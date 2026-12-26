@@ -71,7 +71,7 @@
 
                 <GridViewColumn Width="250" HeaderTemplate="{StaticResource SortHeaderTemplate}">
                     <GridViewColumn.Header>
-                                <views:SortHeaderInfo SortKey="LocalEndpoint" Text="本地地址" />
+                                <views:SortHeaderInfo SortKey="LocalPort" Text="本地地址" />
                             </GridViewColumn.Header>
                     <GridViewColumn.CellTemplate>
                         <DataTemplate>
@@ -82,7 +82,7 @@
 
                 <GridViewColumn Width="250" HeaderTemplate="{StaticResource SortHeaderTemplate}">
                     <GridViewColumn.Header>
-                                <views:SortHeaderInfo SortKey="RemoteEndpoint" Text="远程地址" />
+                                <views:SortHeaderInfo SortKey="RemotePort" Text="远程地址" />
                             </GridViewColumn.Header>
                     <GridViewColumn.CellTemplate>
                         <DataTemplate>

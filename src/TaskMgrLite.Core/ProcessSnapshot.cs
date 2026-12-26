@@ -47,9 +47,6 @@ public sealed class ProcessSnapshot
         _returner = returner;
     }
 
-    public static ProcessSnapshot Empty { get; } =
-        new(Array.Empty<ProcessSample>(), 0, 0, 0, returner: null);
-
     /// <summary>只读使用：长度可能大于 Count，有效区间是 [0, Count)。</summary>
     public ProcessSample[] Buffer { get; }
 

@@ -21,13 +21,19 @@ internal static class NativeMethods
     public const uint STATUS_BUFFER_TOO_SMALL = 0xC000_0023u;
     public const uint STATUS_BUFFER_OVERFLOW = 0x8000_0005u;
     public const uint STATUS_ACCESS_DENIED = 0xC000_0022u;
+    public const uint STATUS_INVALID_PARAMETER = 0xC000_000Du;
 
     public const uint PROCESS_TERMINATE = 0x0001;
     public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
     public const uint SYNCHRONIZE = 0x0010_0000;
     public const uint TOKEN_QUERY = 0x0008;
+    public const uint TOKEN_ADJUST_PRIVILEGES = 0x0020;
+    public const uint SE_PRIVILEGE_ENABLED = 0x0000_0002;
 
     public const int TokenUser = 1;
+    public const int TokenElevation = 20;
+
+    public const int ERROR_SUCCESS = 0;
 
     public const uint WAIT_OBJECT_0 = 0x0000_0000u;
 
@@ -96,6 +102,23 @@ internal static class NativeMethods
 
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool LookupPrivilegeValueW(
+        string? systemName,
+        string name,
+        out LUID luid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AdjustTokenPrivileges(
+        IntPtr tokenHandle,
+        [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
+        ref TOKEN_PRIVILEGES newState,
+        int bufferLength,
+        IntPtr previousState,
+        IntPtr returnLength);
+
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool LookupAccountSidW(
         string? systemName,
         IntPtr sid,
@@ -159,6 +182,22 @@ internal static class NativeMethods
         public int Right;
         public int Top;
         public int Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LUID
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    // 单特权时与原生 TOKEN_PRIVILEGES（含 1 个 LUID_AND_ATTRIBUTES）字节布局一致。
+    [StructLayout(LayoutKind.Sequential)]
+    public struct TOKEN_PRIVILEGES
+    {
+        public uint PrivilegeCount;
+        public LUID Luid;
+        public uint Attributes;
     }
 
     /// <summary>FILETIME 是两个 DWORD；CreateTime 与快照里的 100ns 计数直接可比。</summary>

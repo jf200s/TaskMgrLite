@@ -59,6 +59,21 @@
 - `check-file-size.ps1` 纳入 `tests/**/*.cs`，`SelfTest.Tree.cs` 的棘轮基线随文件迁移。
 - 不依赖 WPF 的 Core/Interop 下沉为 `src/TaskMgrLite.Core` 类库，主程序通过项目引用使用；测试工程暂继续引用主程序，行为不变。
 
+### 修复
+
+- 树形展开按钮点击无法折叠/展开：`ToggleExpanded` 把当前已展开状态多取反了一次，传给 `SetExpanded` 的目标状态恒等于原状态；键盘 Left/Right 直接调用 `SetExpanded` 所以不受影响。已修正并补 ViewModel 层回归自检与负对照变异。
+- 枚举失败或 SPI 结构解析异常时不再向 `SnapshotSlot` 发布空快照顶掉最后一份好数据，改由 `SampleFailed` 通知状态栏显示失败码、列表保留上一帧；CPU 基线时间只在成功帧推进，避免恢复后首帧 CPU 偏低。
+- `ProcessEnumerator` 把内核实际写入的 `returnLength` 传给解析器并校验其落在容量内；`TryParseInto` 要求 `nextOffset == 0` 正常收尾，拒绝奇数 `ImageName.Length`、非 8 字节对齐或越过 `returnLength` 的偏移/指针（不再静默返回半截结果）；`CommandLineReader` 同样拒绝奇数 `UNICODE_STRING.Length`。
+- 自检新增与 class 5 独立的 Toolhelp + `GetProcessTimes` 参考 Oracle（含当前进程创建时间精确比对）、独立失败快照保留、畸形 `returnLength` 边界用例；Core 分层守卫改为扫描真正的 `TaskMgrLite.Core.dll` 全部类型（含 `TaskMgrLite.Interop`）。
+- 性能页切走/关窗不再在 UI 线程 `Join(2000)`：改为每轮独立的 `MetricsSession`（独立线程、停止信号和 `MetricsCollector`），后台等待退出后再释放资源，迟到结果用会话代号隔离。
+- 网络端口页的本地/远程地址列改用 `LocalPort` / `RemotePort` 数值属性排序，不再按端点字符串把 `"10000"` 排在 `"80"` 前。
+- 进程搜索支持文件描述：平铺与树形统一匹配映像名、文件描述和 PID（如搜 `UU` 可命中描述为“网易UU远程”的 `GameViewer.exe`）；新增独立 `FileDescriptionService` 后台预加载与按路径去重缓存，`ProcessFilter` 的 PID 子串判断改为栈上格式化保持展平零分配。
+- 文件描述读取在 `OpenProcess` 返回 `AccessDenied` 时新增极小提权回退：仅当当前进程已持有提升的管理员令牌时开启一次 `SeDebugPrivilege` 并重试一次 `OpenProcess`（成功或失败都不再重复开启）；非管理员、非 `AccessDenied` 及其他所有读取/结束进程流程完全不变。
+
+### 测试
+
+- 新增自检负对照脚本 `scripts/test-negative-control.ps1`（可选 `-Filter`）：临时向生产代码注入确定性 bug 并重新 `dotnet build`，确认 `--selftest` 命中预期 `[test] FAIL` 用例后按原始字节恢复并校验 SHA256；默认日志写 `%TEMP%`，不接进快速 `check.ps1`。
+
 ## [0.1.05] - 2026-11-27
 
 ### 变更

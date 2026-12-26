@@ -14,7 +14,15 @@ namespace TaskMgrLite.Core;
 /// 为 null 表示不排序。
 /// </param>
 /// <param name="Filter">搜索词。非空时只有匹配的行进树，父进程不匹配的行升为根。</param>
-public readonly record struct TreeOrderOptions(SortState Sort, NodeOrderValues[]? Values, string? Filter)
+/// <param name="FilterDescriptions">
+/// 可选。与节点下标对齐的文件描述数组（长度不小于节点数），仅供 Filter 匹配；
+/// 为 null 时按无描述匹配。复用调用方数组，展平过程不分配新字符串或数组。
+/// </param>
+public readonly record struct TreeOrderOptions(
+    SortState Sort,
+    NodeOrderValues[]? Values,
+    string? Filter,
+    string?[]? FilterDescriptions = null)
 {
     /// <summary>有取值才能排序。</summary>
     public bool HasOrder => Values is not null;

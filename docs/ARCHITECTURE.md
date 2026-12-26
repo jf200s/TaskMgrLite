@@ -13,6 +13,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 │        ▲ 池化快照，SnapshotSlot 交接所有权
 │    ProcessCollector（专用线程，1Hz）
 │    RowDetailsLoader ─ CommandLineService / ProcessDetailsService（各一个 worker 线程，按需）
+│    FileDescriptionService（一个 worker 线程，快照到达时预加载文件描述供搜索）
 ├─ 网络端口视图（Views/NetworkView，激活期间才轮询）
 │    NetworkViewModel ─ NetworkPortListSync
 │        ▲ PortSnapshot，发布后不再修改
@@ -24,7 +25,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 ```
 
 - **分层方向**：`App` / `MainWindow` → `Views` → `ViewModels` → `Core` → `Interop` → Win32 / ntdll。外层可以引用内层，`Core/` 不得出现任何 UI 类型（见 §12）。`Diagnostics/` 是横切的一层，不在这条链上（见 §2）。
-- **线程**：后台只产出帧或读取结果，集合变更和状态修改全部在 UI 线程。进程和性能各有一个专用线程；端口是线程池上的单飞 async 循环；懒加载和结束进程各走自己的后台线程或 `Task.Run`。
+- **线程**：后台只产出帧或读取结果，集合变更和状态修改全部在 UI 线程。进程和性能各有一个专用线程；端口是线程池上的单飞 async 循环；懒加载（含文件描述预加载）和结束进程各走自己的后台线程或 `Task.Run`。
 - **身份**：进程视图里跨帧引用进程一律用 `ProcKey = (Pid, CreateTime)`，不用裸 PID。端口管线是例外，它的 Key 里只有 PID（§9）。
 - **构造**：没有 DI 容器，对象图全部手动 `new`；CI 按 `TaskMgrLite.Core` → `TaskMgrLite` → `tests\TaskMgrLite.Tests` 的顺序构建，测试工程通过 `ProjectReference` 间接引用 Core 类库。
 
@@ -45,13 +46,13 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 | 层 | 领域 | 类型 |
 |---|---|---|
 | `ViewModels/` | 进程视图 | `MainViewModel`、`ProcessRowTable`、`ProcessRowViewModel` |
-| | 懒加载 | `RowDetailsLoader`、`CommandLineService`、`ProcessDetailsService` |
+| | 懒加载 | `RowDetailsLoader`、`CommandLineService`、`ProcessDetailsService`、`FileDescriptionService` |
 | | 网络端口 | `NetworkViewModel`、`NetworkPortListSync`、`NetworkPortRowViewModel` |
 | | 性能 | `PerformanceViewModel` |
 | | 基础设施 | `ObservableObject`、`RelayCommand`、`BulkObservableCollection`、`FakeProcessData` |
 | `Core/` | 进程采集 | `ProcessCollector`、`ProcessEnumerator`、`ProcessSnapshot`、`SnapshotSlot`、`ProcKey` |
 | | 树与可见行 | `TreeVisibility`、`TreeFlattener`、`SiblingComparer`、`SiblingLayout`、`CollapseState`、`TreeSelection`、`VisibleListSync`、`SortState`、`NodeOrderValues`、`TreeOrderOptions`、`ProcessFilter`、`ProcessViewMode` |
-| | 懒加载读取 | `CommandLineReader`、`CommandLineCache`、`LruCache`、`ProcessDetailsReader` |
+| | 懒加载读取 | `CommandLineReader`、`CommandLineCache`、`LruCache`、`ProcessDetailsReader`、`FileDescriptionReader`、`FileDescriptionCache` |
 | | 结束进程与提权 | `ProcessTerminator`、`ElevationHelper`、`ExplorerLauncher`、`UiState`、`UiStateStore` |
 | | 端口 | `PortReader`、`PortSnapshot`、`PortEntry`、`PortKey`、`PortQueryResult` |
 | | 性能 | `MetricsCollector`、`DxCoreGpuMonitor`、`SystemDiskReader`、`NetworkThroughputReader`、`MemorySpeedReader` |
@@ -113,7 +114,7 @@ UI 线程
   2. `Take()` 之后所有权归 UI，UI 必须释放，写在 `PullSnapshot` 的 `finally` 里。
   3. UI 不接管时只能走 `DiscardLatest()`，例如 `BeginInvoke` 失败。
 - **背压**：槽位覆盖式只留最新一帧；`_uiPending` 保证 UI 线程最多挂一个待处理的拉取；连续的手动刷新合并成一次。
-- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 网络视图可见时重建 PID 到名称的映射 → 删除死行并清掉它的懒加载缓存 → 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。枚举失败时发布 `ProcessSnapshot.Empty`，界面停在上一帧，不清空列表。
+- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 网络视图可见时重建 PID 到名称的映射 → 删除死行并清掉它的懒加载缓存 → 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。枚举或解析失败时不向 `SnapshotSlot` 发布快照（不顶掉槽内最后一份好数据），改由 `SampleFailed` 事件通知 UI 在状态栏显示失败码，进程列表停在上一帧不清空。
 - **CPU 百分比**是占全机总容量的比例，由相邻两帧的 `UserTime + KernelTime` 差值得出。新出现的进程第一帧没有基准，值是 `-1`，显示为“—”。
 
 ## 6. 状态分层：从快照到可见行
@@ -148,13 +149,13 @@ Rows（BulkObservableCollection）→ ListCollectionView → ListView 虚拟化
 - **折叠剪枝**有两个时机：每帧按“进程已退出”剪，搜索期间也照剪；展平后按“当前没有子节点”剪，搜索生效时跳过这一步，否则清空搜索后折叠状态会丢。
 - **折叠时的选中迁移**：折叠选中行的祖先时，选中迁到被折叠的节点，详情面板因此不清空。必须先重建可见行，再设 `SelectedRow`，否则 ListView 删除被隐藏的行时会把 TwoWay 绑定清成 null。
 - **排序**：树形只排同级，父子始终相邻。默认按名称（忽略大小写），PID 和创建时间决胜；数值列的方向只作用于排序列。顺序不是实时的，只有排序列、方向或组成员变化才重排，数值每秒变化不会让行跳动。平铺模式下把 `SortDescription` 交给 `ListCollectionView`，没点列头时保持系统枚举顺序；切回树形必须清空视图排序，否则父子被打散。
-- **搜索**：150ms 防抖，按进程名或 PID 子串匹配，命令行不参与。树形下由匹配的行重建森林，父进程不匹配的行升为根，此时 `Rows` 只含匹配行，进程总数要取行表而不是 `Rows.Count`；平铺下靠 `View.Filter` 隐藏行，`Rows` 仍是全量。
+- **搜索**：150ms 防抖，平铺 `FilterRow` 与树形 `MarkIncluded` 共用 `ProcessFilter` 按映像名、文件描述或 PID 子串匹配，命令行不参与。文件描述通过 `TreeVisibility.Rebuild` 旁传索引对齐的复用数组给树过滤，平铺则实时查 `FileDescriptionService`，两边选中集合一致；描述后台补齐后只在搜索词非空且未 Dispose 时合并刷新（树形重建 `Rows`，平铺 `View.Refresh()`），稳态展平零分配。树形下由匹配的行重建森林，父进程不匹配的行升为根，此时 `Rows` 只含匹配行，进程总数要取行表而不是 `Rows.Count`；平铺下靠 `View.Filter` 隐藏行，`Rows` 仍是全量。
 - **集合同步**：`ListCollectionView` 不支持多元素 Add 通知，批量变更只能发一次 `Reset`。期望序列与当前集合的数量差超过 32，或调用方强制时，整表 `ReplaceAll`；其余走增量的插入、删除和移动。`Reset` 会让 ListView 清掉选中，重建后要把选中补回。
 - **不用 TreeView**：WPF 的 `TreeView` 虚拟化不可用，所以用扁平可见行加 ListView 虚拟化，展开和折叠只改可见行集合，不碰控件树。
 
 ## 7. 懒加载详情
 
-采集热路径不调用 `OpenProcess`。三项详情由两个专用服务读取：
+采集热路径不调用 `OpenProcess`。三项行详情由两个专用服务读取；文件描述另由 `FileDescriptionService` 在快照到达时后台预加载（`FileDescriptionReader` 用 `PROCESS_QUERY_LIMITED_INFORMATION` 开句柄、`GetProcessTimes` 核对创建时间、`QueryFullProcessImageNameW` 取路径，再读 `FileVersionInfo.FileDescription`；句柄返回 `AccessDenied` 时仅由 `SeDebugProcessOpener` 在当前进程已持有提升管理员令牌的前提下开启一次 `SeDebugPrivilege` 并重试一次开句柄（非管理员或其他错误不碰令牌、不重试，其他流程不接入）；按 `ProcKey` 缓存上限 2048、worker 内按路径 LRU 512 去重，描述缺失或读取失败负缓存为 null）：
 
 | 数据 | 读取者 | 原生 API | 触发 | 缓存 |
 |---|---|---|---|---|
@@ -204,7 +205,7 @@ NetworkViewModel.Activate()
 - **过期帧丢弃**：`Deactivate` 时递增 `session`。UI 回调发现 `session` 不符、视图已失活或 `Sequence` 没有递增，就不应用。
 - **Diff**（`NetworkPortListSync.Apply`）：按 `PortKey` 删除消失的行、就地更新、`Move`、`Insert`。数据不变时没有任何集合事件；只有状态变化时只有 `PropertyChanged`；**从不 `Reset`，也没有批量阈值**。Key 完全相同的重复行会合并成一行。
 - **进程名**：端口表只有 PID。`ApplySnapshot` 在 UI 线程调用 `MainViewModel` 提供的委托，按裸 PID 查进程名，映射来自进程视图当前的行表或快照，查不到显示 `Unknown`。PID 复用期间名字可能短暂错位。
-- **搜索和排序**：搜索 150ms 防抖，走 `ICollectionView`。排序只改 `SortDescriptions`，不动源集合顺序；端点列按字符串排序，不是端口数值。`Deactivate` 清空行和搜索词，但保留排序。端口视图的状态不进入 `UiState`。
+- **搜索和排序**：搜索 150ms 防抖，走 `ICollectionView`。排序只改 `SortDescriptions`，不动源集合顺序；本地/远程地址列的 `SortKey` 是 `LocalPort` / `RemotePort` 数值属性，按端口数值排序而非字符串。`Deactivate` 清空行和搜索词，但保留排序。端口视图的状态不进入 `UiState`。
 
 ## 10. 性能视图（1Hz）
 

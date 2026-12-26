@@ -424,6 +424,10 @@ public static partial class SelfTest
             Marshal.WriteInt16(buffer, 0, 0);
             EqualText(string.Empty, CommandLineReader.ParseUnicodeString(buffer, size) ?? "<null>", "empty text");
 
+            Marshal.WriteInt16(buffer, 0, 3);
+            Marshal.WriteIntPtr(buffer, 8, IntPtr.Add(buffer, 16));
+            True(CommandLineReader.ParseUnicodeString(buffer, size) is null, "odd byte length rejected");
+
             Marshal.WriteInt16(buffer, 0, (short)bytes.Length);
             Marshal.WriteIntPtr(buffer, 8, IntPtr.Add(buffer, size));
             True(CommandLineReader.ParseUnicodeString(buffer, size) is null, "out of range pointer");
@@ -436,11 +440,15 @@ public static partial class SelfTest
 
     private static void SearchFilterMatches()
     {
-        True(ProcessFilter.Matches("chrome.exe", 1234, ""), "empty query");
-        True(ProcessFilter.Matches("chrome.exe", 1234, null), "null query");
-        True(ProcessFilter.Matches("chrome.exe", 1234, "CHROME"), "name case insensitive");
-        True(ProcessFilter.Matches("chrome.exe", 1234, "234"), "pid substring");
-        True(!ProcessFilter.Matches("chrome.exe", 1234, "firefox"), "no match");
+        True(ProcessFilter.Matches("chrome.exe", 1234, null, ""), "empty query");
+        True(ProcessFilter.Matches("chrome.exe", 1234, null, null), "null query");
+        True(ProcessFilter.Matches("chrome.exe", 1234, null, "CHROME"), "name case insensitive");
+        True(ProcessFilter.Matches("chrome.exe", 1234, null, "234"), "pid substring");
+        True(!ProcessFilter.Matches("chrome.exe", 1234, null, "firefox"), "no match");
+        True(ProcessFilter.Matches("GameViewer.exe", 26028, "网易UU远程", "UU"), "file description matches uu");
+        True(ProcessFilter.Matches("GameViewer.exe", 26028, "网易UU远程", "网易"), "file description chinese");
+        True(!ProcessFilter.Matches("GameViewer.exe", 26028, "网易UU远程", "QQ"), "description non-match");
+        True(ProcessFilter.Matches("GameViewer.exe", 26028, "   ", "GameViewer"), "blank description falls back to name");
     }
 
     private static void DetailsStatusAndDisplay()
