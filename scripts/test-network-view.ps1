@@ -143,7 +143,10 @@ try {
     $search = Find-ById $window 'PortSearchBox'
     $value = [System.Windows.Automation.ValuePattern]$search.GetCurrentPattern(
         [System.Windows.Automation.ValuePattern]::Pattern)
-    $value.SetValue('svchost')
+    # A fixed process name is not stable across machines. TCP4 is always a
+    # meaningful protocol filter when the view has TCP rows, and it exercises
+    # the same debounce/filter path without assuming a particular owner.
+    $value.SetValue('TCP4')
     Start-Sleep -Milliseconds 800
 
     $filteredCount = (Find-ById $window 'PortCount').Current.Name
@@ -152,9 +155,37 @@ try {
 
     $rows = Get-DataItems (Find-ById $window 'PortList')
     Assert-True ($rows.Count -gt 0) 'search returned no realized rows'
+    $processName = ''
     for ($i = 0; $i -lt $rows.Count; $i++) {
         $fields = @(Get-RowFields $rows[$i])
-        Assert-True ($fields[5] -match 'svchost') "search mismatch at row ${i}: $($fields[5])"
+        Assert-True ($fields[0] -match 'TCP4') "search mismatch at row ${i}: $($fields[0])"
+        if ([string]::IsNullOrWhiteSpace($processName) -and
+            $fields.Count -ge 6 -and
+            $fields[5] -notin @('Unknown', 'System/Unknown')) {
+            $processName = $fields[5]
+        }
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($processName)) {
+        # Use a name observed on this machine so the test covers the process-name
+        # branch without assuming that a particular process owns a port.
+        $value.SetValue($processName)
+        Start-Sleep -Milliseconds 800
+
+        $nameFilteredCount = (Find-ById $window 'PortCount').Current.Name
+        $pairNameFiltered = Get-CountPair $nameFilteredCount
+        Assert-True ($pairNameFiltered[0] -gt 0) "process-name search returned no rows: $nameFilteredCount"
+
+        $rows = Get-DataItems (Find-ById $window 'PortList')
+        Assert-True ($rows.Count -gt 0) 'process-name search returned no realized rows'
+        for ($i = 0; $i -lt $rows.Count; $i++) {
+            $fields = @(Get-RowFields $rows[$i])
+            Assert-True ($fields.Count -ge 6) "process-name row fields missing at $i"
+            Assert-True ($fields[5] -like "*$processName*") "process-name search mismatch at row ${i}: $($fields[5])"
+        }
+    }
+    else {
+        Write-Host 'SKIP process-name search: no resolved owner name was visible'
     }
 
     Select-Element (Find-ById $window 'NavProcesses')

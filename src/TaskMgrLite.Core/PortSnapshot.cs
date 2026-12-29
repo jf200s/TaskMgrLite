@@ -7,7 +7,7 @@ namespace TaskMgrLite.Core;
 /// 按 Sequence 丢弃过期帧。与进程快照不同，端口快照不借用池化缓冲，
 /// 因为端口视图关闭后整帧可以被 GC 直接回收。
 ///
-/// ProcessNames 同样在后台线程构造（<see cref="PortOwnerIdentity.Resolve"/>
+/// ProcessNames 同样在后台线程构造（<see cref="PortOwnerIdentity.ResolveCurrent"/>
 /// 核验过创建时间的 owner 名字），UI 线程只读取，不再自己做身份解析。
 /// </summary>
 public sealed class PortSnapshot

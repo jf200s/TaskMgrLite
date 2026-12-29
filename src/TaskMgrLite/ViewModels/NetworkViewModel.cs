@@ -14,8 +14,9 @@ namespace TaskMgrLite.ViewModels;
 ///   - 轮询循环只做「后台读全表 + 核验 owner 身份 → 构造不可变 PortSnapshot → 投递到 UI」；
 ///   - 单循环串行，上一帧没读完就不会发起下一帧，天然不会堆积；
 ///   - UI 线程只做 Diff、属性更新和搜索过滤，不碰 P/Invoke；
-///   - 与 1Hz 进程采集完全独立，不共用线程、快照槽位或定时器；身份核验读取的是
-///     MainViewModel 用 Volatile.Write 发布的身份快照，不直接碰它的 _table。
+///   - 与 1Hz 进程采集完全独立，不共用线程、快照槽位或定时器；owner 身份直接从
+///     当前端口帧里的 PID 验证创建时间，并按 PID + 创建时间缓存名称，不直接碰只应
+///     由 UI 线程访问的进程行表。
 ///
 /// 生命周期：Activate 立即读一帧，之后每 500ms 一帧；Deactivate 取消循环并清空
 /// 行、索引和搜索状态，端口数组交给 GC。
@@ -23,12 +24,14 @@ namespace TaskMgrLite.ViewModels;
 public sealed class NetworkViewModel : ObservableObject, IDisposable
 {
     private const int PollIntervalMs = 500;
+    private const long OwnerDiagnosticIntervalMs = 10_000;
 
     private static readonly Dictionary<uint, string> EmptyNames = new();
 
     private readonly Dispatcher _dispatcher;
-    private readonly Func<IReadOnlyDictionary<uint, ProcessIdentitySample>> _identitySnapshotProvider;
     private readonly PortOwnerIdentity.TryGetCreateTime _queryLiveCreateTime;
+    private readonly PortOwnerIdentity.TryGetIdentity _queryLiveIdentity;
+    private readonly PortOwnerIdentityCache _ownerCache = new(1024);
     private readonly Func<(PortQueryResult Result, Dictionary<uint, string> Names)> _pollOnce;
     private readonly Dictionary<PortKey, NetworkPortRowViewModel> _index = new();
     private readonly HashSet<PortKey> _desiredKeys = new();
@@ -38,6 +41,7 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
     private int _session;
     private long _sequence;
     private long _appliedSequence;
+    private long _lastOwnerDiagnosticMs;
     private bool _isActive;
     private bool _disposed;
 
@@ -49,12 +53,12 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
 
     public NetworkViewModel(
         Dispatcher dispatcher,
-        Func<IReadOnlyDictionary<uint, ProcessIdentitySample>> identitySnapshotProvider,
-        PortOwnerIdentity.TryGetCreateTime queryLiveCreateTime)
+        PortOwnerIdentity.TryGetCreateTime queryLiveCreateTime,
+        PortOwnerIdentity.TryGetIdentity queryLiveIdentity)
     {
         _dispatcher = dispatcher;
-        _identitySnapshotProvider = identitySnapshotProvider;
         _queryLiveCreateTime = queryLiveCreateTime;
+        _queryLiveIdentity = queryLiveIdentity;
         _pollOnce = QueryPortsAndResolveNames;   // 缓存委托：热路径（2Hz）上不产生闭包分配
 
         View = CollectionViewSource.GetDefaultView(Rows);
@@ -192,15 +196,34 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// 后台线程：读一次全表端口，并核验 owner PID 身份（创建时间比对）。
-    /// 两步在同一个 Task.Run 里完成，不碰 UI 线程；queryLiveCreateTime 对
-    /// entries 里每个去重后的 owner PID 只触发一次 OpenProcess+GetProcessTimes。
+    /// 后台线程：读一次全表端口，并从同一轮端口帧里的 owner PID 验证当前身份。
+    /// 创建时间每个 owner 每轮查询，完整路径只在缓存未命中时查询，不碰 UI 线程。
     /// </summary>
     private (PortQueryResult Result, Dictionary<uint, string> Names) QueryPortsAndResolveNames()
     {
+        long started = Stopwatch.GetTimestamp();
         PortQueryResult result = PortReader.ReadAll();
-        IReadOnlyDictionary<uint, ProcessIdentitySample> identity = _identitySnapshotProvider();
-        Dictionary<uint, string> names = PortOwnerIdentity.Resolve(result.Entries, identity, _queryLiveCreateTime);
+        Dictionary<uint, string> names = PortOwnerIdentity.ResolveCurrent(
+            result.Entries,
+            _ownerCache,
+            _queryLiveCreateTime,
+            _queryLiveIdentity,
+            out int distinctOwnerCount,
+            out int createTimeQueryCount,
+            out int identityQueryCount,
+            out int cacheHitCount);
+
+        long now = Environment.TickCount64;
+        if (now - _lastOwnerDiagnosticMs >= OwnerDiagnosticIntervalMs)
+        {
+            _lastOwnerDiagnosticMs = now;
+            long elapsedMs = (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency;
+            Log.WriteLine(
+                $"[ports] owners={distinctOwnerCount} create-time={createTimeQueryCount} " +
+                $"identity={identityQueryCount} cache-hit={cacheHitCount} " +
+                $"resolved={names.Count} rows={result.Entries.Length} elapsed={elapsedMs}ms");
+        }
+
         return (result, names);
     }
 

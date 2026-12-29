@@ -1,9 +1,14 @@
 # 独立网络端口视图设计与实施记录
 
+> 本文是 2026-11-25 的历史设计记录，保留当时的阶段划分、接口草案和取舍过程。
+> 当前实现以 [docs/ARCHITECTURE.md](../ARCHITECTURE.md)、源码和 [README.md](../../README.md) 为准。
+> 后续实现已增加 `Performance` 顶层视图，端口 owner 名称改为从当前端口帧直接核验
+> `PID + 创建时间`，并使用有界缓存，查询失败时显示 `Unknown`。
+
 目标：把端口从“底部详情面板手动查询单进程”改成左侧导航的独立全系统视图，
 2Hz 刷新、支持搜索/排序、与 1Hz 进程采集完全隔离。
 
-当前状态（2026-11-25）：
+历史状态（2026-11-25）：
 - 已完成 A–D：`PortReader.ReadAll()`、`PortSnapshot`、`NetworkViewModel`、
   `NetworkPortListSync`、左侧导航、视图切换、端口列表 XAML、旧端口面板清理。
 - `PortQueryState`、`QueryPortsCommand`、`PortReader.Read(pid)` 已删除。

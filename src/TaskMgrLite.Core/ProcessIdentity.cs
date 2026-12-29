@@ -43,4 +43,44 @@ public static class ProcessIdentity
             NativeMethods.CloseHandle(handle);
         }
     }
+
+    /// <summary>
+    /// 读取当前进程的创建时间和映像名。调用方传入的是端口帧里的 PID，
+    /// 因此身份来源与端口帧处于同一个轮询周期，不依赖上一份 1Hz 进程快照。
+    /// </summary>
+    public static bool TryGetLiveIdentity(uint pid, out ProcessIdentitySample identity)
+    {
+        identity = default;
+
+        if (pid == 0 || pid == 4)
+            return false;
+
+        IntPtr handle = NativeMethods.OpenProcess(QueryAccess, false, pid);
+        if (handle == IntPtr.Zero)
+            return false;
+
+        try
+        {
+            if (!NativeMethods.GetProcessTimes(
+                    handle, out NativeMethods.FileTime creation, out _, out _, out _))
+            {
+                return false;
+            }
+
+            if (ProcessDetailsReader.ReadImagePath(handle, out string? path) != ProcessInfoStatus.Ok
+                || string.IsNullOrWhiteSpace(path))
+            {
+                return false;
+            }
+
+            int separator = path.LastIndexOfAny(['\\', '/']);
+            string name = separator >= 0 ? path[(separator + 1)..] : path;
+            identity = new ProcessIdentitySample(creation.ToLong(), name);
+            return name.Length > 0;
+        }
+        finally
+        {
+            NativeMethods.CloseHandle(handle);
+        }
+    }
 }

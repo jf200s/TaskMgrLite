@@ -29,6 +29,30 @@ public static class PortReader
     /// </summary>
     public static PortQueryResult ReadAll() => ReadCore();
 
+    /// <summary>
+    /// 用合成的非托管表缓冲调用生产解析器，供自检验证四种原生行布局。
+    /// 该入口只供测试工程使用，不参与真实端口轮询。
+    /// </summary>
+    internal static PortQueryResult ParseForDiagnostics(byte[] buffer, bool tcp, int family)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+
+        if (buffer.Length == 0)
+            return new PortQueryResult(Array.Empty<PortEntry>(), PortQueryStatus.Error);
+
+        IntPtr native = Marshal.AllocHGlobal(buffer.Length);
+        try
+        {
+            Marshal.Copy(buffer, 0, native, buffer.Length);
+            TableResult parsed = Parse(native, buffer.Length, tcp, family);
+            return new PortQueryResult(parsed.Entries, parsed.Status);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(native);
+        }
+    }
+
     private static PortQueryResult ReadCore()
     {
         var entries = new List<PortEntry>(2048);

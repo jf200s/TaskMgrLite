@@ -10,7 +10,8 @@ namespace TaskMgrLite.ViewModels;
 public enum MainSection
 {
     Processes,
-    Network
+    Network,
+    Performance
 }
 
 public sealed class MainViewModel : ObservableObject, IDisposable
@@ -52,14 +53,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private ProcessViewMode _viewMode = ProcessViewMode.Tree;
 
-    // 顶层视图：进程 / 网络端口。切换只影响可见性和端口轮询，不动进程集合。
+    // 顶层视图：进程 / 网络端口 / 性能。切换只影响可见性和对应采集器的生命周期，不动进程集合。
     private MainSection _section = MainSection.Processes;
     private NetworkViewModel? _network;
-
-    private static readonly IReadOnlyDictionary<uint, ProcessIdentitySample> EmptyIdentitySnapshot =
-        new Dictionary<uint, ProcessIdentitySample>();
-
-    private IReadOnlyDictionary<uint, ProcessIdentitySample>? _identitySnapshot;
 
     // 列排序状态。属于视图层但不属于某个模式：平铺交给视图排序，
     // 树形只排同级、父子仍然相邻。挂在 VM 上，模式切换和提权恢复共用同一份事实。
@@ -109,6 +105,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         ShowProcessesCommand = new RelayCommand(ShowProcesses);
         ShowNetworkCommand = new RelayCommand(ShowNetwork);
+        ShowPerformanceCommand = new RelayCommand(ShowPerformance);
 
         _statsTimer = new DispatcherTimer(DispatcherPriority.Background)
         {
@@ -143,12 +140,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public ListSortDirection SortDirection => _sort.Direction;
 
     public NetworkViewModel NetworkVM => _network ??= new NetworkViewModel(
-        _dispatcher, GetIdentitySnapshot, ProcessIdentity.TryGetLiveCreateTime);
+        _dispatcher, ProcessIdentity.TryGetLiveCreateTime, ProcessIdentity.TryGetLiveIdentity);
     public RelayCommand ShowProcessesCommand { get; }
     public RelayCommand ShowNetworkCommand { get; }
+    public RelayCommand ShowPerformanceCommand { get; }
 
     public bool IsProcessView => _section == MainSection.Processes;
     public bool IsNetworkView => _section == MainSection.Network;
+    public bool IsPerformanceView => _section == MainSection.Performance;
 
     public ProcessRowViewModel? SelectedRow
     {
@@ -191,6 +190,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             return;
 
         _appliedSearchText = _searchText;
+
+        if (!string.IsNullOrWhiteSpace(_appliedSearchText))
+            _fileDescriptions?.EnqueueFromNodes(_table.Nodes, _table.NodeCount);
 
         // 树形的可见序列只由匹配的行组成，过滤一变就必须整表重建；平铺只需让视图重新过滤。
         if (IsTreeMode) RebuildFromCurrentNodes(forceReset: true);
@@ -334,13 +336,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         int count = snapshot.Count;
         ProcessSample[] buffer = snapshot.Buffer;
         _table.BeginSnapshot(buffer, count);
-        _fileDescriptions?.EnqueueFromSnapshot(buffer, count);
-
-        // 端口视图可见时，从这一帧不可变快照发布一份身份快照（创建时间 + 名字）。
-        // 只在 1Hz 快照应用时做一次；2Hz 端口帧的后台线程通过 Volatile.Read 读取，
-        // 不直接碰 _table —— _table 的设计假设全程只被 UI 线程访问。
-        if (IsNetworkView)
-            PublishIdentitySnapshot(snapshot);
+        _fileDescriptions?.EnqueueFromSnapshot(
+            buffer, count, !string.IsNullOrWhiteSpace(_appliedSearchText));
 
         // 1) 已退出（含 PID 复用的旧 key）
         _table.RemoveDead(_deadRows);
@@ -457,8 +454,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (_section == MainSection.Processes) return;
         _section = MainSection.Processes;
         _network?.Deactivate();
-        OnPropertyChanged(nameof(IsProcessView));
-        OnPropertyChanged(nameof(IsNetworkView));
+        NotifySectionChanged();
     }
 
     private void ShowNetwork()
@@ -467,22 +463,23 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _section = MainSection.Network;
         if (UseRealData) NetworkVM.Activate();
         else NetworkVM.ShowUnavailable("假数据模式不读取真实端口");
-        OnPropertyChanged(nameof(IsProcessView));
-        OnPropertyChanged(nameof(IsNetworkView));
+        NotifySectionChanged();
     }
 
-    /// <summary>
-    /// 端口视图的身份快照：PID → (创建时间, 显示名)。供端口轮询的后台线程核验
-    /// owner PID 没有被复用，不直接碰 _table —— _table 只在 UI 线程访问。
-    /// Volatile.Read 配 PublishIdentitySnapshot 的 Volatile.Write，保证读到的
-    /// 是完整发布的快照，不是半初始化的对象。
-    /// </summary>
-    private IReadOnlyDictionary<uint, ProcessIdentitySample> GetIdentitySnapshot() =>
-        Volatile.Read(ref _identitySnapshot) ?? EmptyIdentitySnapshot;
+    private void ShowPerformance()
+    {
+        if (_section == MainSection.Performance) return;
+        _section = MainSection.Performance;
+        _network?.Deactivate();
+        NotifySectionChanged();
+    }
 
-    /// <summary>从当前快照发布一份身份快照（1Hz，端口视图可见时），供上面的 Volatile.Read 读取。</summary>
-    private void PublishIdentitySnapshot(ProcessSnapshot snapshot) =>
-        Volatile.Write(ref _identitySnapshot, PortOwnerIdentity.CaptureKnownProcesses(snapshot));
+    private void NotifySectionChanged()
+    {
+        OnPropertyChanged(nameof(IsProcessView));
+        OnPropertyChanged(nameof(IsNetworkView));
+        OnPropertyChanged(nameof(IsPerformanceView));
+    }
 
     public void Dispose()
     {

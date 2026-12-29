@@ -1,6 +1,6 @@
 # 架构说明
 
-本文描述当前代码的结构：模块划分、数据流、线程模型和约束，对应 2026-12-05 的代码。设计取舍的来龙去脉在 `docs/design/`（索引见 [design/README.md](design/README.md)），用法和命令行参数在 [README.md](../README.md)，文件规模与拆分规则在 [CODE_STANDARDS.md](CODE_STANDARDS.md)。这些内容本文只引用，不复制。
+本文描述当前代码的结构：模块划分、数据流、线程模型和约束，对应 2026-12-29 的代码。设计取舍的来龙去脉在 `docs/design/`（索引见 [design/README.md](design/README.md)），用法和命令行参数在 [README.md](../README.md)，文件规模与拆分规则在 [CODE_STANDARDS.md](CODE_STANDARDS.md)。这些内容本文只引用，不复制。
 
 ## 1. 总览
 
@@ -13,7 +13,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 │        ▲ 池化快照，SnapshotSlot 交接所有权
 │    ProcessCollector（专用线程，1Hz）
 │    RowDetailsLoader ─ CommandLineService / ProcessDetailsService（各一个 worker 线程，按需）
-│    FileDescriptionService（一个 worker 线程，快照到达时预加载文件描述供搜索）
+│    FileDescriptionService（一个 worker 线程，先有限预热，搜索生效后再加载当前集合）
 ├─ 网络端口视图（Views/NetworkView，激活期间才轮询）
 │    NetworkViewModel ─ NetworkPortListSync
 │        ▲ PortSnapshot，发布后不再修改
@@ -25,8 +25,8 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 ```
 
 - **分层方向**：`App` / `MainWindow` → `Views` → `ViewModels` → `Core` → `Interop` → Win32 / ntdll。外层可以引用内层，`Core/` 不得出现任何 UI 类型（见 §12）。`Diagnostics/` 是横切的一层，不在这条链上（见 §2）。
-- **线程**：后台只产出帧或读取结果，集合变更和状态修改全部在 UI 线程。进程和性能各有一个专用线程；端口是线程池上的单飞 async 循环；懒加载（含文件描述预加载）和结束进程各走自己的后台线程或 `Task.Run`。
-- **身份**：进程视图里跨帧引用进程一律用 `ProcKey = (Pid, CreateTime)`，不用裸 PID。端口管线是例外，它的 Key 里只有 PID（§9）。
+- **线程**：后台只产出帧或读取结果，集合变更和状态修改全部在 UI 线程。进程和性能各有一个专用线程；端口是线程池上的单飞 async 循环；懒加载（含按搜索触发的文件描述读取）和结束进程各走自己的后台线程或 `Task.Run`。
+- **身份**：进程视图里跨帧引用进程一律用 `ProcKey = (Pid, CreateTime)`，不用裸 PID。端口行的结构 Key 仍含 PID，但 owner 名称每轮核验当前创建时间，并使用有界的 `PID + 创建时间` 缓存。
 - **构造**：没有 DI 容器，对象图全部手动 `new`；CI 按 `TaskMgrLite.Core` → `TaskMgrLite` → `tests\TaskMgrLite.Tests` 的顺序构建，测试工程通过 `ProjectReference` 间接引用 Core 类库。
 
 ## 2. 目录与职责
@@ -89,9 +89,9 @@ Log.Initialize
 ## 4. 外壳与分区切换
 
 - 左侧导航是三个 `RadioButton`（进程、网络端口、性能），右侧三个宿主容器并列，靠改 `Visibility` 切换。
-- `MainSection` 枚举只有 `Processes` 和 `Network`。性能页不在枚举里，`PerformanceViewModel` 也不经过 `MainViewModel`，由 `MainWindow` 懒创建并持有。
-- 切走即停：切到进程或网络时先停性能采集；切到性能时先让 `MainViewModel` 回到进程分区，停掉端口轮询，再激活性能页。进程采集不受分区影响，始终常驻（§11）。
-- 停在性能页时，VM 的状态仍是 `Processes`，`IsProcessView` 为真。不要在 VM 里用 `IsProcessView` 推断当前可见的分区，可见性只由 `MainWindow` 里三个宿主容器的 `Visibility` 决定。
+- `MainSection` 枚举包含 `Processes`、`Network` 和 `Performance`。`MainViewModel` 通过三个命令维护互斥的顶层分区状态，`MainWindow` 负责宿主容器可见性和性能采集器的生命周期。
+- 切走即停：切到进程或网络时先停性能采集，切到性能时停掉端口轮询，再激活性能页。进程采集不受分区影响，始终常驻（§11）。
+- `IsProcessView`、`IsNetworkView` 和 `IsPerformanceView` 反映当前顶层分区，状态恢复和 UI 导航共用同一份事实。
 - 没有单实例限制，也没有 app.manifest。提权不在启动时声明，而是失败后的“提权重启”（§8）。
 
 ## 5. 进程采集管线（1Hz）
@@ -114,7 +114,7 @@ UI 线程
   2. `Take()` 之后所有权归 UI，UI 必须释放，写在 `PullSnapshot` 的 `finally` 里。
   3. UI 不接管时只能走 `DiscardLatest()`，例如 `BeginInvoke` 失败。
 - **背压**：槽位覆盖式只留最新一帧；`_uiPending` 保证 UI 线程最多挂一个待处理的拉取；连续的手动刷新合并成一次。
-- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 网络视图可见时重建 PID 到名称的映射 → 删除死行并清掉它的懒加载缓存 → 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。枚举或解析失败时不向 `SnapshotSlot` 发布快照（不顶掉槽内最后一份好数据），改由 `SampleFailed` 事件通知 UI 在状态栏显示失败码，进程列表停在上一帧不清空。
+- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 文件描述按搜索状态做一次有限预热或把当前集合入队 → 删除死行并清掉它的懒加载缓存 → 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。枚举或解析失败时不向 `SnapshotSlot` 发布快照（不顶掉槽内最后一份好数据），改由 `SampleFailed` 事件通知 UI 在状态栏显示失败码，进程列表停在上一帧不清空。
 - **CPU 百分比**是占全机总容量的比例，由相邻两帧的 `UserTime + KernelTime` 差值得出。新出现的进程第一帧没有基准，值是 `-1`，显示为“—”。
 
 ## 6. 状态分层：从快照到可见行
@@ -149,13 +149,13 @@ Rows（BulkObservableCollection）→ ListCollectionView → ListView 虚拟化
 - **折叠剪枝**有两个时机：每帧按“进程已退出”剪，搜索期间也照剪；展平后按“当前没有子节点”剪，搜索生效时跳过这一步，否则清空搜索后折叠状态会丢。
 - **折叠时的选中迁移**：折叠选中行的祖先时，选中迁到被折叠的节点，详情面板因此不清空。必须先重建可见行，再设 `SelectedRow`，否则 ListView 删除被隐藏的行时会把 TwoWay 绑定清成 null。
 - **排序**：树形只排同级，父子始终相邻。默认按名称（忽略大小写），PID 和创建时间决胜；数值列的方向只作用于排序列。顺序不是实时的，只有排序列、方向或组成员变化才重排，数值每秒变化不会让行跳动。平铺模式下把 `SortDescription` 交给 `ListCollectionView`，没点列头时保持系统枚举顺序；切回树形必须清空视图排序，否则父子被打散。
-- **搜索**：150ms 防抖，平铺 `FilterRow` 与树形 `MarkIncluded` 共用 `ProcessFilter` 按映像名、文件描述或 PID 子串匹配，命令行不参与。文件描述通过 `TreeVisibility.Rebuild` 旁传索引对齐的复用数组给树过滤，平铺则实时查 `FileDescriptionService`，两边选中集合一致；描述后台补齐后只在搜索词非空且未 Dispose 时合并刷新（树形重建 `Rows`，平铺 `View.Refresh()`），稳态展平零分配。树形下由匹配的行重建森林，父进程不匹配的行升为根，此时 `Rows` 只含匹配行，进程总数要取行表而不是 `Rows.Count`；平铺下靠 `View.Filter` 隐藏行，`Rows` 仍是全量。
+- **搜索**：150ms 防抖，平铺 `FilterRow` 与树形 `MarkIncluded` 共用 `ProcessFilter` 按映像名、文件描述或 PID 子串匹配，命令行不参与。无搜索时只做一次 48 项有限预热，搜索词真正应用且非空时把当前进程集合加入队列，后续快照只补充新进程。文件描述通过 `TreeVisibility.Rebuild` 旁传索引对齐的复用数组给树过滤，平铺则实时查 `FileDescriptionService`，两边选中集合一致；描述后台补齐后只在搜索词非空且未 Dispose 时合并刷新（树形重建 `Rows`，平铺 `View.Refresh()`），稳态展平零分配。树形下由匹配的行重建森林，父进程不匹配的行升为根，此时 `Rows` 只含匹配行，进程总数要取行表而不是 `Rows.Count`；平铺下靠 `View.Filter` 隐藏行，`Rows` 仍是全量。
 - **集合同步**：`ListCollectionView` 不支持多元素 Add 通知，批量变更只能发一次 `Reset`。期望序列与当前集合的数量差超过 32，或调用方强制时，整表 `ReplaceAll`；其余走增量的插入、删除和移动。`Reset` 会让 ListView 清掉选中，重建后要把选中补回。
 - **不用 TreeView**：WPF 的 `TreeView` 虚拟化不可用，所以用扁平可见行加 ListView 虚拟化，展开和折叠只改可见行集合，不碰控件树。
 
 ## 7. 懒加载详情
 
-采集热路径不调用 `OpenProcess`。三项行详情由两个专用服务读取；文件描述另由 `FileDescriptionService` 在快照到达时后台预加载（`FileDescriptionReader` 用 `PROCESS_QUERY_LIMITED_INFORMATION` 开句柄、`GetProcessTimes` 核对创建时间、`QueryFullProcessImageNameW` 取路径，再读 `FileVersionInfo.FileDescription`；句柄返回 `AccessDenied` 时仅由 `SeDebugProcessOpener` 在当前进程已持有提升管理员令牌的前提下开启一次 `SeDebugPrivilege` 并重试一次开句柄（非管理员或其他错误不碰令牌、不重试，其他流程不接入）；按 `ProcKey` 缓存上限 2048、worker 内按路径 LRU 512 去重，描述缺失或读取失败负缓存为 null）：
+采集热路径不调用 `OpenProcess`。三项行详情由两个专用服务读取；文件描述由 `FileDescriptionService` 在后台分阶段加载。无搜索时只预热最多 48 个候选，搜索词非空时加载当前进程集合，后续快照补充新进程（`FileDescriptionReader` 用 `PROCESS_QUERY_LIMITED_INFORMATION` 开句柄、`GetProcessTimes` 核对创建时间、`QueryFullProcessImageNameW` 取路径，再读 `FileVersionInfo.FileDescription`；句柄返回 `AccessDenied` 时仅由 `SeDebugProcessOpener` 在当前进程已持有提升管理员令牌的前提下开启一次 `SeDebugPrivilege` 并重试一次开句柄（非管理员或其他错误不碰令牌、不重试，其他流程不接入）；按 `ProcKey` 缓存上限 2048、worker 内按路径 LRU 512 去重，描述缺失或读取失败负缓存为 null）：
 
 | 数据 | 读取者 | 原生 API | 触发 | 缓存 |
 |---|---|---|---|---|
@@ -204,7 +204,7 @@ NetworkViewModel.Activate()
 - **单飞**：一轮读完并投递到 UI 才进入下一轮；读取超过 500ms 就顺延，不排队补跑。
 - **过期帧丢弃**：`Deactivate` 时递增 `session`。UI 回调发现 `session` 不符、视图已失活或 `Sequence` 没有递增，就不应用。
 - **Diff**（`NetworkPortListSync.Apply`）：按 `PortKey` 删除消失的行、就地更新、`Move`、`Insert`。数据不变时没有任何集合事件；只有状态变化时只有 `PropertyChanged`；**从不 `Reset`，也没有批量阈值**。Key 完全相同的重复行会合并成一行。
-- **进程名**：端口表只有 PID。`ApplySnapshot` 在 UI 线程调用 `MainViewModel` 提供的委托，按裸 PID 查进程名，映射来自进程视图当前的行表或快照，查不到显示 `Unknown`。PID 复用期间名字可能短暂错位。
+- **进程名**：端口表只有 owner PID。后台线程从当前端口帧收集不同 PID，每轮用 `OpenProcess + GetProcessTimes` 验证创建时间，只有缓存未命中时才调用 `QueryFullProcessImageNameW` 读取名称。缓存上限 1024 项，PID 消失或创建时间查询失败会移除旧值，名称读取失败显示 `Unknown`，不依赖 1Hz 进程快照。
 - **搜索和排序**：搜索 150ms 防抖，走 `ICollectionView`。排序只改 `SortDescriptions`，不动源集合顺序；本地/远程地址列的 `SortKey` 是 `LocalPort` / `RemotePort` 数值属性，按端口数值排序而非字符串。`Deactivate` 清空行和搜索词，但保留排序。端口视图的状态不进入 `UiState`。
 
 ## 10. 性能视图（1Hz）
@@ -234,7 +234,7 @@ UI 线程 DispatcherTimer（1Hz，Background 优先级）
 - **GPU 口径**：占用率取所有引擎里的**最大值**，不求和；显存按物理适配器**求和**；显存总量只在初始化时读一次。内部版本低于 19041、没有 `dxcore.dll` 或没有硬件适配器时整项不可用，只降级不抛异常。
 - **历史**：6 个 `double[60]`（CPU、磁盘读、磁盘写、网络下行、网络上行、GPU），定长的滑动窗口，每秒推进一次，整体左移一位。每次 `Activate` 都清空历史并新建采集器，不跨视图切换保留。
 - **渲染**：XAML 里 6 个 `Polyline`，点集是构造时建好、之后逐点改写的 `PointCollection`。`Polyline` 不感知点集变化，靠 `ChartUpdated` 通知视图重新挂接并 `InvalidateMeasure`。
-- **关闭**：`Deactivate` 等采集线程最多 2 秒，超时就不再释放它的原生资源。宁可泄漏，也不在线程还在跑时释放；代价是切走性能页时 UI 线程最多可能卡 2 秒。进程采集线程的 `Dispose` 是同一策略。
+- **关闭**：`Deactivate` 只发送停止信号，`MetricsSession` 在自己的后台清理线程等待采集线程退出并释放资源。超时就保留资源到进程退出，避免在线程仍在运行时释放原生资源，UI 线程不因性能页切换阻塞。
 
 ## 11. 三条管线的关系
 
@@ -247,14 +247,14 @@ UI 线程 DispatcherTimer（1Hz，Background 优先级）
 | UI 应用 | `VisibleListSync`，数量差超过 32 整表 `Reset` | `NetworkPortListSync`，从不 `Reset` | 滑动窗口历史加折线 |
 
 - 三者只共享 `Log`、`ObservableObject` 和 UI `Dispatcher`，**没有公共的“后台循环加不可变帧”抽象**。`SnapshotSlot` 的所有权规则只适用于进程管线。
-- 唯一的共享状态是 PID 到进程名的映射。进程采集常驻，打开性能页时有两个 1Hz 线程同时运行。
+- 进程、端口和性能各自维护自己的状态。进程采集常驻，打开性能页时有两个 1Hz 线程同时运行，端口 owner 缓存不访问进程行表。
 - 三条管线最终都回到同一个 UI 线程。进程和端口的帧同为 `DataBind` 优先级，按入队先后处理；性能刷新是 `Background`，最低。
 
 ## 12. 约束与守卫
 
 - **Core 类库不得引用 UI 类型**：`src/TaskMgrLite.Core/` 里不能出现 `System.Windows*`、`System.Xaml`、`TaskMgrLite.ViewModels`、`TaskMgrLite.Views`、`MainWindow`、`App`。`--selftest` 里的 `SelfTest.Architecture` 用反射检查 `TaskMgrLite.Core.*` 类型的基类、接口、字段、属性、事件、构造参数和方法签名（含泛型实参），`SelfTest*` 自身豁免；它目前只扫描测试程序集，Core 类库程序集还没接进反射扫描，暂时靠人工约定。方法体里的局部变量不在检查范围内。守卫也不覆盖 `TaskMgrLite.Diagnostics`，而它引用了 UI 类型，所以 Core 不引用 `Diagnostics/` 目前只是人工约定。
 - **纯逻辑放 `src/TaskMgrLite.Core/`，UI 只做绑定、Diff 和调度。** 新增的采集、缓存、数据转换应当能在不建窗口的情况下被 `--selftest` 覆盖。
-- **code-behind 只做事件接线是规范，现状有例外。** `MainWindow.xaml.cs` 还承载了分区切换、结束进程的 Toast 编排、剪贴板和 Explorer 调用、列头排序键解析、可视区命令行扫描、搜索后滚回顶部、提权成功后退出当前实例、树形的 Left / Right 键盘、DWM 外观。这些逻辑不在 VM 里，`--selftest` 覆盖不到。
+- **code-behind 只做事件接线是规范，现状有例外。** 这些强耦合逻辑仍在窗口层，但已经按职责拆到 `MainWindow.xaml.cs`、`MainWindow.Navigation.cs`、`MainWindow.ProcessActions.cs` 和 `MainWindow.ListInteraction.cs`，XAML handler 名和窗口字段保持同一 partial 类型。这些逻辑不在 VM 里，`--selftest` 覆盖不到。
 - **假数据模式不把虚构的 PID 交给任何原生接口。** `--fake` 下 `RowDetailsLoader` 短路，`KillAsync` 返回 `NotSupported`。性能页靠 `ShowUnavailable` 置一次性闩锁拦住激活，而且必须先于宿主容器变可见调用，否则视图的可见性回调会起一个真实采集器。唯一的例外是 `--stats --fake` 下为自身资源采样做的一次真实枚举。
 - **文件规模**由 `scripts/check-file-size.ps1` 强制，规则见 `CODE_STANDARDS.md`。`MainViewModel.cs` 在基线上顶格，任何净增行都会让 CI 失败，只能先抽出一块职责。
 - **CI**（`.github/workflows/ci.yml`）依次跑文件规模检查，构建 `TaskMgrLite.Core`、`TaskMgrLite` 和测试工程，再跑 `--selftest`、`--diag-perf`、`--diag-round3`、`--diag-round4`。UIA 回归不在 CI 里，只在本地 `scripts/check.ps1 -Ui` 和发布脚本里跑。
@@ -278,9 +278,9 @@ UI 线程 DispatcherTimer（1Hz，Background 优先级）
 - `VisibleListSync` 的增量路径最坏 O(n²)。BACKLOG 建议先做 5000 行的合成基准，再决定是否重构；候选方案是 key 到下标的字典加最小移动、等量的大规模重排也走一次 `Reset`、分片集合。
 - 键盘导航：树形已有 Left / Right 折叠和展开，扁平只有默认的上下键；两者都缺 Home、End、type-ahead 和完整的 UIA 语义。约束是不回到 `TreeView`，不为每行创建重量级的 Peer。
 - 三条管线各自实现，没有公共抽象。统一它们会打破现在的解耦，需要单独评估。
-- 原生偏移断言不完整。`PerfDiagnostics` 的布局断言覆盖了 `MetricsNative` 的结构体和 `MIB_IF_ROW2` 的部分偏移，但 `SYSTEM_PERFORMANCE_INFORMATION` 的磁盘字段和端口行结构的偏移没有自检，改这些结构时最容易悄悄坏掉。
+- 原生偏移断言已覆盖磁盘字段和端口行结构的关键合成布局。`SelfTest.Disk` 验证 `ReadOffset` / `WriteOffset`，`SelfTest.Ports` 验证 TCP4/TCP6/UDP4/UDP6 以及截断表拒绝，真机字段校验仍由 `--diag-perf` 负责。
 - `SearchScrollDiagnostics` 直接访问 `window.ProcessList` 和 VM 的公开成员。改 XAML 元素名或 VM 成员会连带打断 `--diag-search*`。
-- `MainWindow.xaml.cs` 承载的编排逻辑不在自检覆盖内（§12）。
+- 窗口层的编排逻辑仍主要靠 UI 回归脚本覆盖，代码文件已拆分以控制职责和文件规模。
 - 同级排序不实时、树杀只覆盖点击时的快照、端口表只有 PID，这些是已接受的取舍。
 
 ## 15. 延伸阅读

@@ -50,10 +50,13 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $version = $tag.TrimStart('v')
-          $zip = "dist/TaskMgrLite-win-x64-$version.zip"
-          $sha = "$zip.sha256"
-          if (-not (Test-Path $zip)) { throw "missing $zip" }
-          if (-not (Test-Path $sha)) { throw "missing $sha" }
+          $selfZip = "dist/TaskMgrLite-win-x64-$version.zip"
+          $selfSha = "$selfZip.sha256"
+          $frameworkZip = "dist/TaskMgrLite-win-x64-framework-dependent-$version.zip"
+          $frameworkSha = "$frameworkZip.sha256"
+          foreach ($path in @($selfZip, $selfSha, $frameworkZip, $frameworkSha)) {
+              if (-not (Test-Path $path)) { throw "missing $path" }
+          }
 
           # Notes come from CHANGELOG.md. --generate-notes only lists merged PRs,
           # so direct commits to main produce an empty release body.
@@ -69,4 +72,5 @@ jobs:
           }
           $notes | Set-Content release-notes.md -Encoding utf8NoBOM
 
-          gh release create $tag $zip $sha --title "TaskMgrLite $version" --notes-file release-notes.md --verify-tag
+          gh release create $tag $selfZip $selfSha $frameworkZip $frameworkSha `
+            --title "TaskMgrLite $version" --notes-file release-notes.md --verify-tag

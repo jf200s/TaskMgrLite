@@ -11,7 +11,7 @@
 ## 硬核特性
 
 - **原生解析，不走 WMI / PerformanceCounter**：一次 `NtQuerySystemInformation(SystemProcessInformation)` 拿全量进程，unsafe 偏移直读，零分配解析。
-- **极速启动**：自包含 ReadyToRun 发布，不压缩单文件；0.2.00 交流供电热启动 10 次（含 1 次冷启动）中位 **812ms**，见下文性能基线。
+- **极速启动**：默认提供自包含 ReadyToRun 发布包，不压缩单文件；同时提供体积更小的 framework-dependent 包。0.2.00 自包含包交流供电热启动 10 次（含 1 次冷启动）中位 **812ms**，见下文性能基线。
 - **极低分配**：1Hz 采集稳态 `[enum]` 分配多数为 0，进程视图 125 秒长跑统计均值 **0.14MB/s**；性能页激活时总体约 **0.20–0.24MB/s**，切走后回到 **0.08–0.09MB/s**，性能采集器本身稳态 **0 B/次**。
 - **300+ 进程可用**：树形结构在采集侧建 parent→children 索引，UI 侧 O(n) 展平为可见行，交给 ListView 虚拟化。
 - **不可变快照 + 原子交换**：采集线程只生产不可变数组，UI 无锁读取；UI 忙时覆盖式丢弃旧快照，不排队。
@@ -21,7 +21,7 @@
 - **独立性能视图**：左侧导航切换 CPU、物理内存、系统磁盘/网络吞吐、GPU 显存与引擎占用率；全部走原生 API，60 秒环形历史 + 原生 `Polyline` 折线，1Hz 采集/刷新，切走立即停止采集线程。GPU 部分走 DXCore：全系统专用显存 + 各引擎取最大值的占用率（与任务管理器同口径），不引入 PDH/WMI。
 - **完整右键菜单**：打开文件所在位置、复制 PID、复制路径、结束进程、结束进程树；空白处右键刷新。
 - **树杀按快照 DFS 后序**：后代先于祖先，逐个报告成功/失败；PID 复用用创建时间校验。杀树只覆盖点击时的快照（见已知限制）。
-- **端口 owner 身份核验**：2Hz 端口帧里的 owner PID 核验创建时间后才采用进程名，避免 PID 在端口帧与 1Hz 进程快照之间被复用时显示旧进程的名字；核验失败退回“未知”，不显示错误名字。
+- **端口 owner 身份核验**：2Hz 端口帧里的 owner PID 每轮核验当前创建时间，名称按 `PID + 创建时间` 有界缓存，只有新 PID 或 PID 复用时才读取完整路径；核验失败退回“未知”，不显示旧进程的名字。
 - **磁盘吞吐双重哨兵**：读取未文档化的 `SystemPerformanceInformation` 时同时校验返回长度和换算后的速率是否在物理可能范围内，防止 Windows 更新导致的字段错位被静默显示成错误数字。
 - **排序可保留**：数值列首次点击降序、名称升序；命令行列不支持排序；树形下点列头就地重排同级、箭头保持高亮，父子始终相邻。批量替换后仍保持选中行。
 - **键盘导航**：Left 折叠、Right 展开；Home/End 跳首末行，PageUp/PageDown 按视口整页移动，首字母 type-ahead 跳转（1 秒内连续按键追加前缀），全部兼容虚拟化，不强制实例化跳过的行；不引入 TreeView，也不做 UIA AutomationPeer（见已知限制）。
@@ -36,7 +36,7 @@
 ## 系统要求
 
 - Windows 10 / 11，x64。
-- 不需要安装 .NET：发布包是自包含的。
+- 自包含包不需要安装 .NET；framework-dependent 包需要匹配的 .NET 11 Windows Desktop Runtime（win-x64）。
 - 普通权限即可启动；读取/结束受保护进程时会提示提权重启。
 - Windows 10 没有 Mica，会自动使用纯暗色窗口。
 
@@ -109,7 +109,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test-negative-control.ps1
 
 ## 使用说明
 
-- **搜索**：顶部搜索框按映像名、文件描述或 PID 过滤（平铺和树形同一口径），150ms 防抖；文件描述由独立后台线程按 `ProcKey` 预加载并按 exe 路径去重缓存，补齐后仅在搜索生效时合并刷新；树形下只由匹配的进程重建树，父进程不匹配的行升为根、深度从 0 起算，折叠状态保留，清空搜索后恢复原状；平铺下靠视图过滤隐藏行。
+- **搜索**：顶部搜索框按映像名、文件描述或 PID 过滤（平铺和树形同一口径），150ms 防抖；文件描述由独立后台线程分阶段加载，无搜索时只有限预热，搜索生效后加载当前进程集合，并按 exe 路径去重缓存；补齐后仅在搜索生效时合并刷新；树形下只由匹配的进程重建树，父进程不匹配的行升为根、深度从 0 起算，折叠状态保留，清空搜索后恢复原状；平铺下靠视图过滤隐藏行。
 - **树形 / 平铺**：右上角按钮显示下一步动作（切到平铺 / 切到树形）。树形下点 ▾ / ▸ 展开或折叠；选中行后按 Left 折叠、Right 展开。
 - **排序**：数值列（PID、CPU、内存、句柄等）首次点击降序，名称升序；列头 ▲/▼ 使用 Accent 色。树形下点列头就地重排同级、箭头不再变暗；没有排序列时同级按名称（忽略大小写）、PID 稳定排序。命令行是懒加载，不支持排序，点击会提示。
 - **详情面板**：选中任意行，底部显示名称、PID、父 PID、启动时间、用户名、完整路径和命令行。
@@ -122,7 +122,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test-negative-control.ps1
 
 ## 性能基线（0.2.00 本机实测，2026-12-06）
 
-Windows 11 / .NET 11.0.100。启动和长跑不是同一轮测量，用的是同一个 0.2.00 自包含发布包。
+Windows 11 / .NET 11.0.100。启动和长跑不是同一轮测量，下面的历史数据用的是 0.2.00 自包含发布包。framework-dependent 包应单独用 `scripts\measure-startup.ps1` 测量，不能把两种运行时的结果混在一组。
 
 - 启动（交流供电、热启动 10 次，真实进程数据）：774 / 847 / 832 / 812 / 836 / 826 / 805 / 774 / 782 / 805ms。
   - 第 1 次是冷启动（文件尚未进系统缓存）：2145ms，单独统计，不计入下面的中位数。
@@ -137,6 +137,11 @@ Windows 11 / .NET 11.0.100。启动和长跑不是同一轮测量，用的是同
   - 托管堆：6.7–21.1MB
   - 统计分配：mean 0.13MB/s，max 0.66MB/s（峰值出现在一次 GC 附近，随后回落）
   - 进程数在长跑期间 444–450 之间自然波动（真实系统进程生灭）
+
+- 双包启动对比（2026-12-29，同一台机器各 10 次，首个样本单独列出，后 9 次取热启动中位数）：
+  - 自包含 R2R：首个样本 **1185ms**；热启动中位 **1092ms**（1025–1148ms）。
+  - framework-dependent：首个样本 **1205ms**；热启动中位 **1066ms**（1061–1094ms）。
+  - 这组数据用于比较两种发布方式，保留上面的 0.2.00 历史基线，不把不同测量轮次合并。
 
 上面两组数字都是 0.2.00 发布包在本机的实测结果，不是历史版本数据的延续；与 0.1.x 系列的量级基本一致，没有观察到因本轮改动（端口身份核验、磁盘读数哨兵、键盘导航接线）引入的性能或内存回归。Gen2=0、125 秒内未破 80MB，目前按无泄漏处理。
 
@@ -171,7 +176,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 # 加上树形/平铺选中、右键菜单、网络端口视图与搜索滚动 UI 自动化
 .\scripts\check.ps1 -Ui -StartupRuns 3
 
-# 干净发布包：dist\TaskMgrLite-win-x64\ + zip + SHA256
+# 干净发布包：自包含 R2R 与 framework-dependent 两个 staging 目录、zip 和 SHA256
 # 版本默认取 csproj 的 <Version>；必须在干净提交上运行，可选跑 UI 回归
 .\scripts\release.ps1 -Ui
 
@@ -185,7 +190,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 它和主程序一样只支持 Windows x64，构建/运行需要 .NET 11 SDK（含 Desktop Runtime）。
 `build.ps1` 只把主程序 publish 到 `publish\`，测试产物留在 `tests\...\bin\`，不会进入发布包。
 
-`release.ps1` 先做两道门禁：`-Version` 必须与 csproj 的 `<Version>` 一致（不传就直接用 csproj 的值，发布工作流正是靠这一点保证 tag == csproj），工作区有未提交改动则列出文件并中止（`-AllowDirty` 仅供本地实验）。然后清空 staging、重新 publish、构建并运行测试工程（覆盖 selftest 与非耗时 diag 检查）、可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和 .NET 声明，再生成 zip 与 `.sha256`。`-SkipTests` 只用于本地快速迭代：zip 名带 `-untested` 后缀、`VERSION.txt` 也标注，不能当正式发布包。
+`release.ps1` 先做两道门禁：`-Version` 必须与 csproj 的 `<Version>` 一致（不传就直接用 csproj 的值，发布工作流正是靠这一点保证 tag == csproj），工作区有未提交改动则列出文件并中止（`-AllowDirty` 仅供本地实验）。然后清空两个 staging 目录，分别生成 `TaskMgrLite-win-x64-<version>.zip`（自包含 R2R）和 `TaskMgrLite-win-x64-framework-dependent-<version>.zip`（不带运行时，不启用 ReadyToRun），构建并运行一次测试工程（覆盖 selftest 与非耗时 diag 检查），可选跑 UI 回归，删除 PDB/XML/logs，复制 README、docs 和所需声明，再为两个 zip 生成 `.sha256`。framework-dependent 包的 README 会明确要求安装匹配的 .NET 11 Windows Desktop Runtime。`-SkipTests` 只用于本地快速迭代：两个 zip 名都带 `-untested` 后缀、`VERSION.txt` 也标注，不能当正式发布包。
 
 ### 其它脚本
 
@@ -194,7 +199,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 | 脚本 | 作用 | 需要桌面 | 产物 |
 |---|---|---|---|
 | `scripts/collect.ps1` | 一条命令跑完构建、N 次启动采样和一段 `--stats` 观测；`-SkipBuild` 跳过构建 | 是（会启动 GUI） | `artifacts\startup-results.csv`、`artifacts\last-startup.log`、`artifacts\stats.log`（已忽略） |
-| `scripts/measure-startup.ps1` | 进程创建到首帧的启动耗时，默认真实数据 10 次，`-Fake` 测 400 行假数据 | 是 | 仓库根目录 `startup-results.csv` 和 `last-startup.log`（均已忽略） |
+| `scripts/measure-startup.ps1` | 进程创建到首帧的启动耗时，默认真实数据 10 次，`-Fake` 测 400 行假数据；通过 `-Exe` 分别传入两种发布包的 exe | 是 | 仓库根目录 `startup-results.csv` 和 `last-startup.log`（均已忽略） |
 | `scripts/run-stats.ps1` | 前台跑 `--stats`，每 2 秒输出一行资源数字 | 是（会开窗口） | 只输出到控制台；日志在 `%TEMP%\TaskMgrLite\run.log` |
 | `scripts/build-mcp.ps1` | 发布本地 ShellMcp 服务 | 否 | `tools\ShellMcp\out\`（已忽略），并打印 exe 路径 |
 | `tools/ShellMcp` | 最小 stdio MCP server，只暴露一个 `run` 工具，在指定根目录内执行 PowerShell | 否 | 无 |
@@ -205,7 +210,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 
 ## 已知限制
 
-- 发布包解压后约 137MB（自包含 WPF 运行时），zip 约 60MB；没有安装器，不是单文件，目的是保住冷启动。
+- 本轮生成的自包含包约 138.1MB 解压、62.0MB zip，包含 WPF 运行时；framework-dependent 包约 0.8MB 解压、0.6MB zip，但要求目标机预装匹配的 .NET 11 Windows Desktop Runtime。两种包都没有安装器，也不是单文件，目的是保住冷启动。
 - 二进制未签名，首次运行可能触发 Windows SmartScreen。
 - Mica/圆角只在 Windows 11 生效；Windows 10 自动回退纯暗色。
 - 受保护进程（PPL/系统进程）即使提权也可能无法读取路径或结束。
@@ -213,7 +218,7 @@ NtQuerySystemInformation(class 5) → 零分配 unsafe 解析
 - 树杀只覆盖点击时快照；点击后新出生的后代不在本轮计划内。已定设计基调（best-effort 杀树 + 杀后只读核验 + 发现遗漏才提示），尚未实现，见 BACKLOG.md。
 - 列排序不是实时排序：内存/CPU 每秒变化后，需要重新点列头才会重排，平铺和树形都一样。树形下新出现的行（新进程、折叠或过滤后重新出现）按当前数值插入所在同级组，已有的行不动；列头箭头只表示当前排序条件。
 - 命令行是懒加载的，不支持排序；点击“命令行”列头会提示，列头本身也做了弱化处理。
-- 网络端口只在视图激活时按 2Hz 轮询；只覆盖 TCP/UDP（无 RAW/ICMP），UDP 远程地址和状态显示“—”；owner 进程名已核验创建时间后才采用，PID 复用导致的错位窗口已大幅缩小但未完全消除（见 BACKLOG.md）。
+- 网络端口只在视图激活时按 2Hz 轮询；只覆盖 TCP/UDP（无 RAW/ICMP），UDP 远程地址和状态显示“—”；owner 进程名从当前端口帧直接查询并按 `PID + 创建时间` 有界缓存，创建时间核验或路径读取失败时显示“Unknown”。
 - 测试/诊断代码不随发布包分发，需在 Windows 上构建 `tests\TaskMgrLite.Tests` 后运行；主程序收到旧参数（含 `--diag-bench`）会以退出码 2 提示迁移；`--diag-search*` 系列仍保留在主程序内。
 - 不提供 UIA 客户端语义（`AutomationPeer`/`AutomationProperties`）：现有键盘导航已覆盖核心可用性需求，完整 UIA 支持的内存开销收益比不划算，明确 Won't Fix（见 BACKLOG.md）。
 
@@ -223,6 +228,6 @@ Copyright 2026 jf200s
 
 本项目采用 [Apache License 2.0](LICENSE) 授权，完整条款见仓库根目录的 `LICENSE`。
 
-发布包内含 .NET 运行时（自包含部署），其许可条款与第三方声明随包附带，见解压目录下的
+自包含发布包内含 .NET 运行时，其许可条款与第三方声明随包附带，见解压目录下的
 `LICENSE.txt`（Microsoft .NET Library 许可）和 `ThirdPartyNotices.txt`。
 
