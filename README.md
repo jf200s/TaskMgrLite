@@ -120,7 +120,7 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/test-negative-control.ps1
 - **结束进程结果**：右下角非阻塞 Toast；失败可点“详情”，拒绝访问时出现“提权重启”。Toast 8 秒自动隐藏。
 - **权限不足**：Toast 里的“提权重启”会用 `runas` 重启，并恢复搜索词、折叠集合、视图模式和列排序；也可以直接右键 exe 选择“以管理员身份运行”。
 
-## 性能基线（0.2.00 本机实测，2026-12-06）
+## 性能基线（0.2.00 本机实测，更新于 2026-12-30）
 
 Windows 11 / .NET 11.0.100。启动和长跑不是同一轮测量，下面的历史数据用的是 0.2.00 自包含发布包。framework-dependent 包应单独用 `scripts\measure-startup.ps1` 测量，不能把两种运行时的结果混在一组。
 
