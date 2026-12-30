@@ -99,7 +99,13 @@ public partial class App : Application
 
         StartupProbe.Begin();
 
-        var vm = new MainViewModel(useRealData: real, stats: stats, probeExit: probeExit, restore: restore);
+        AppSettings settings = AppSettingsStore.Load();
+        var vm = new MainViewModel(
+            useRealData: real,
+            stats: stats,
+            probeExit: probeExit,
+            restore: restore,
+            settings: settings);
         StartupProbe.Mark("vm-created");
 
         var window = new MainWindow { DataContext = vm };

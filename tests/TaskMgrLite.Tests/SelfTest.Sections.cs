@@ -34,4 +34,31 @@ public static partial class SelfTest
             vm.Dispose();
         }
     }
+
+    private static void PerformanceVmOwnedByMainViewModel()
+    {
+        // 假数据模式不会启动采集线程，只验证所有权与分区生命周期。
+        var vm = new MainViewModel(useRealData: false, stats: false, probeExit: false);
+
+        try
+        {
+            PerformanceViewModel first = vm.PerformanceVM;
+            True(ReferenceEquals(first, vm.PerformanceVM), "performance vm is created once and reused");
+
+            vm.ShowPerformanceCommand.Execute(null);
+            True(vm.IsPerformanceView, "performance command selects performance section");
+            True(first.StatusText.Contains("假数据模式", StringComparison.Ordinal),
+                "fake mode marks performance vm unavailable");
+
+            vm.ShowNetworkCommand.Execute(null);
+            True(!vm.IsPerformanceView && vm.IsNetworkView, "network command leaves performance section");
+
+            vm.ShowPerformanceCommand.Execute(null);
+            True(ReferenceEquals(first, vm.PerformanceVM), "performance vm survives section round trip");
+        }
+        finally
+        {
+            vm.Dispose();
+        }
+    }
 }

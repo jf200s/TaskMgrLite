@@ -63,6 +63,10 @@ if ($Ui) {
     & (Join-Path $PSScriptRoot 'test-network-view.ps1') -Exe $exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    Write-Host "`n== ui performance/settings ==" -ForegroundColor Cyan
+    & (Join-Path $PSScriptRoot 'test-performance-settings.ps1') -Exe $exe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     # The search diagnostics open a real window, so they stay behind -Ui.
     foreach ($searchDiag in @('--diag-search', '--diag-search-restore', '--diag-search-empty')) {
         Write-Host "`n== $searchDiag ==" -ForegroundColor Cyan

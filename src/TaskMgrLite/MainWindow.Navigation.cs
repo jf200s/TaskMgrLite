@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using TaskMgrLite.ViewModels;
+using TaskMgrLite.Views;
 
 namespace TaskMgrLite;
 
@@ -34,8 +35,6 @@ public partial class MainWindow
 
     private void ShowProcessSection(MainViewModel vm)
     {
-        _performance?.Deactivate();
-
         ProcessHost.Visibility = Visibility.Visible;
         NetworkHost.Visibility = Visibility.Collapsed;
         PerformanceHost.Visibility = Visibility.Collapsed;
@@ -45,8 +44,6 @@ public partial class MainWindow
 
     private void ShowNetworkSection(MainViewModel vm)
     {
-        _performance?.Deactivate();
-
         ProcessHost.Visibility = Visibility.Collapsed;
         NetworkHost.Visibility = Visibility.Visible;
         PerformanceHost.Visibility = Visibility.Collapsed;
@@ -56,23 +53,16 @@ public partial class MainWindow
 
     private void ShowPerformanceSection(MainViewModel vm)
     {
-        // 停掉 2Hz 端口轮询，并让 VM 的当前分区与实际可见分区保持一致。
+        // 分区状态和性能页生命周期（激活 / 假数据闩锁）都在 MainViewModel；
+        // 窗口只负责可见性和首次注入视图 DataContext（保留首次进入才创建性能 VM 的懒语义）。
         vm.ShowPerformanceCommand.Execute(null);
-
-        _performance ??= new PerformanceViewModel(Dispatcher);
-        PerformanceViewControl.DataContext = _performance;
-
-        if (!vm.UseRealData)
-            _performance.ShowUnavailable("假数据模式不读取真实性能数据");
 
         ProcessHost.Visibility = Visibility.Collapsed;
         NetworkHost.Visibility = Visibility.Collapsed;
         PerformanceHost.Visibility = Visibility.Visible;
 
-        // PerformanceView 的 IsVisibleChanged 也会兜底 Activate。这里显式调用保证
-        // 即使以后把视图换掉，线程生命周期仍由导航驱动。
-        if (vm.UseRealData)
-            _performance.Activate();
+        if (!ReferenceEquals(PerformanceViewControl.DataContext, vm.PerformanceVM))
+            PerformanceViewControl.DataContext = vm.PerformanceVM;
     }
 
     private void OnExpanderClick(object sender, RoutedEventArgs e)
@@ -92,5 +82,19 @@ public partial class MainWindow
 
         if (vm.IsTreeMode) vm.SetFlatMode();
         else vm.SetTreeMode();
+    }
+
+    private void OnSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+
+        var dialog = new SettingsWindow(vm.Settings) { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        bool saved = vm.ApplySettings(dialog.Result);
+        ShowToast(saved
+            ? "设置已保存并立即生效。"
+            : "设置已应用，但写入设置文件失败（下次启动可能不保留）。");
     }
 }

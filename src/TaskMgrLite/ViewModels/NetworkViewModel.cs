@@ -18,12 +18,11 @@ namespace TaskMgrLite.ViewModels;
 ///     当前端口帧里的 PID 验证创建时间，并按 PID + 创建时间缓存名称，不直接碰只应
 ///     由 UI 线程访问的进程行表。
 ///
-/// 生命周期：Activate 立即读一帧，之后每 500ms 一帧；Deactivate 取消循环并清空
+/// 生命周期：Activate 立即读一帧，之后按自定义间隔（默认 500ms）一帧；Deactivate 取消循环并清空
 /// 行、索引和搜索状态，端口数组交给 GC。
 /// </summary>
 public sealed class NetworkViewModel : ObservableObject, IDisposable
 {
-    private const int PollIntervalMs = 500;
     private const long OwnerDiagnosticIntervalMs = 10_000;
 
     private static readonly Dictionary<uint, string> EmptyNames = new();
@@ -42,10 +41,12 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
     private long _sequence;
     private long _appliedSequence;
     private long _lastOwnerDiagnosticMs;
+    private volatile int _pollIntervalMs;
     private bool _isActive;
     private bool _disposed;
 
     private string _statusText = "未加载";
+    private string _statusDescription = "未加载";
     private string _searchText = string.Empty;
     private string _appliedSearchText = string.Empty;
     private string? _sortKey;
@@ -54,12 +55,14 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
     public NetworkViewModel(
         Dispatcher dispatcher,
         PortOwnerIdentity.TryGetCreateTime queryLiveCreateTime,
-        PortOwnerIdentity.TryGetIdentity queryLiveIdentity)
+        PortOwnerIdentity.TryGetIdentity queryLiveIdentity,
+        int pollIntervalMs = AppSettings.DefaultNetworkIntervalMs)
     {
         _dispatcher = dispatcher;
         _queryLiveCreateTime = queryLiveCreateTime;
         _queryLiveIdentity = queryLiveIdentity;
-        _pollOnce = QueryPortsAndResolveNames;   // 缓存委托：热路径（2Hz）上不产生闭包分配
+        _pollIntervalMs = AppSettings.NormalizeInterval(pollIntervalMs, AppSettings.DefaultNetworkIntervalMs);
+        _pollOnce = QueryPortsAndResolveNames;   // 缓存委托：热路径上不产生闭包分配
 
         View = CollectionViewSource.GetDefaultView(Rows);
         View.Filter = FilterRow;
@@ -75,6 +78,47 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
     public ICollectionView View { get; }
 
     public bool IsActive => _isActive;
+    public int PollIntervalMs => _pollIntervalMs;
+
+    /// <summary>
+    /// 修改轮询间隔（毫秒）：激活中则重启轮询循环让新节拍立即生效（保留当前行和搜索状态），
+    /// 状态栏频率文案同步刷新；越界值夹到 [Min, Max]。
+    /// </summary>
+    public void SetInterval(int intervalMs)
+    {
+        int normalized = AppSettings.NormalizeInterval(intervalMs, AppSettings.DefaultNetworkIntervalMs);
+        if (normalized == _pollIntervalMs)
+            return;
+
+        _pollIntervalMs = normalized;
+        if (!IsActive)
+            return;
+
+        StatusText = FormatStatus(_statusDescription);
+        RestartPollLoop();
+    }
+
+    private void RestartPollLoop()
+    {
+        // 旧循环被取消后会在 apply 时因 session 不匹配而静默退出；保留已有行与搜索状态。
+        int session = ++_session;
+        CancellationTokenSource? oldCts = _cts;
+        try
+        {
+            oldCts?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // 轮询循环已经退出并释放了 CTS，取消失败可以忽略。
+        }
+
+        var cts = new CancellationTokenSource();
+        _cts = cts;
+        _ = PollLoopAsync(session, cts);
+    }
+
+    private string FormatStatus(string description) =>
+        description + " · " + PollingRate.FormatHz(_pollIntervalMs);
 
     public string StatusText
     {
@@ -120,7 +164,8 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsActive));
 
         _appliedSequence = 0;
-        StatusText = "正在读取端口…";
+        _statusDescription = "正在读取端口…";
+        StatusText = _statusDescription;
 
         var cts = new CancellationTokenSource();
         _cts = cts;
@@ -161,7 +206,8 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
         _appliedSearchText = string.Empty;
         OnPropertyChanged(nameof(SearchText));
 
-        StatusText = "未加载";
+        _statusDescription = "未加载";
+        StatusText = _statusDescription;
         OnPropertyChanged(nameof(CountText));
     }
 
@@ -169,6 +215,7 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
     public void ShowUnavailable(string message)
     {
         Deactivate();
+        _statusDescription = message;
         StatusText = message;
         OnPropertyChanged(nameof(CountText));
     }
@@ -191,7 +238,8 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
             _index,
             _desiredKeys);
 
-        StatusText = PortQueryResult.Describe(snapshot.Status, snapshot.Count) + " · 2Hz";
+        _statusDescription = PortQueryResult.Describe(snapshot.Status, snapshot.Count);
+        StatusText = FormatStatus(_statusDescription);
         OnPropertyChanged(nameof(CountText));
     }
 
@@ -283,7 +331,7 @@ public sealed class NetworkViewModel : ObservableObject, IDisposable
 
                 long elapsedMs =
                     (Stopwatch.GetTimestamp() - started) * 1000 / Stopwatch.Frequency;
-                int wait = PollIntervalMs - (int)elapsedMs;
+                int wait = _pollIntervalMs - (int)elapsedMs;
                 if (wait > 0)
                     await Task.Delay(wait, ct).ConfigureAwait(false);
             }

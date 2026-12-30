@@ -20,7 +20,6 @@ public partial class MainWindow : Window
     private readonly ContextMenu _blankMenu;
     private KillReport? _lastKillReport;
     private string _lastKillLabel = string.Empty;
-    private PerformanceViewModel? _performance;
 
     public MainWindow()
     {
@@ -60,11 +59,7 @@ public partial class MainWindow : Window
         };
         _toastTimer.Tick += (_, _) => HideToast();
 
-        Closed += (_, _) =>
-        {
-            _toastTimer.Stop();
-            _performance?.Dispose();
-        };
+        Closed += (_, _) => _toastTimer.Stop();
     }
 
     protected override void OnSourceInitialized(EventArgs e)

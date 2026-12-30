@@ -85,6 +85,15 @@
                                Margin="0,3,0,0" />
                 </StackPanel>
 
+                <Button DockPanel.Dock="Bottom"
+                        Style="{StaticResource ToolbarButton}"
+                        Content="设置"
+                        AutomationProperties.AutomationId="NavSettings"
+                        HorizontalAlignment="Stretch"
+                        Margin="8,0,8,10"
+                        Click="OnSettingsClick"
+                        ToolTip="自定义进程 / 网络端口 / 性能的轮询间隔" />
+
                 <StackPanel Margin="8,0,8,8">
                     <RadioButton Style="{StaticResource NavRadio}"
                                  GroupName="MainNav"
@@ -171,6 +180,7 @@
                             Click="OnModeClick"
                             ToolTip="切到树形 / 切到平铺；点列头排序在两种模式下都生效" />
                     <TextBlock Text="{Binding ModeText}"
+                               AutomationProperties.AutomationId="ModeText"
                                Foreground="{StaticResource TextMuted}"
                                VerticalAlignment="Center"
                                Margin="12,0,0,0" />
@@ -404,7 +414,7 @@
             <views:NetworkView DataContext="{Binding NetworkVM}" />
         </Grid>
 
-        <!-- 性能视图：DataContext 由 MainWindow code-behind 注入 PerformanceViewModel -->
+        <!-- 性能视图：VM 由 MainViewModel 持有；首次进入性能页时由窗口注入 DataContext -->
         <Grid x:Name="PerformanceHost" Visibility="Collapsed">
             <views:PerformanceView x:Name="PerformanceViewControl" />
         </Grid>

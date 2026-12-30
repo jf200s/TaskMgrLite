@@ -9,8 +9,8 @@ namespace TaskMgrLite.ViewModels;
 /// 性能页 ViewModel。
 ///
 /// 线程模型：
-///   - 后台 BelowNormal 线程 1Hz 调 MetricsCollector.Sample()，只把结构体写进 _latest；
-///   - UI 线程 DispatcherTimer 1Hz 取最新快照，更新文字和 PointCollection；
+///   - 后台 BelowNormal 线程按自定义间隔调 MetricsCollector.Sample()，只把结构体写进 _latest；
+///   - UI 线程 DispatcherTimer 用同一间隔取最新快照，更新文字和 PointCollection；
 ///   - 采样线程不碰任何 WPF 对象，UI 线程不做 P/Invoke。
 ///
 /// 点集只在字段初始化时 new 一次；之后只移动 Point 和改索引，不创建新集合。
@@ -18,13 +18,8 @@ namespace TaskMgrLite.ViewModels;
 public sealed class PerformanceViewModel : ObservableObject, IDisposable
 {
     private const int HistoryLength = 60;
-    private const int TickMs = 1000;
     private const double ChartHeight = 64;
     private const double ChartStepX = 10;
-
-    // 采集与 UI 都是 1Hz：每个 tick 都刷新文本和折线，不做降频。
-    // 折线全量重绘的 WPF 分配实测在 0.12–0.14MB/s，可接受；
-    // 降频只会让图表比文字慢一拍，没有对应的收益。
 
     private readonly Dispatcher _dispatcher;
     private readonly DispatcherTimer _uiTimer;
@@ -41,6 +36,7 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     private long _sessionGeneration;
     private MetricsSnapshot _latest;
     private long _appliedSequence;
+    private int _intervalMs;
     private bool _isActive;
     private bool _unavailable;
     private bool _disposed;
@@ -58,16 +54,21 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     private string _gpuScaleText = "量程 0–100%";
     private string _gpuMemoryText = "—";
     private string _statusText = "未启动";
+    private string _windowLabel = "占用率 · 60 秒";
 
-    public PerformanceViewModel(Dispatcher dispatcher)
+    public PerformanceViewModel(
+        Dispatcher dispatcher,
+        int intervalMs = AppSettings.DefaultPerformanceIntervalMs)
     {
         _dispatcher = dispatcher ?? throw new ArgumentNullException(nameof(dispatcher));
+        _intervalMs = AppSettings.NormalizeInterval(intervalMs, AppSettings.DefaultPerformanceIntervalMs);
 
         _uiTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(TickMs)
+            Interval = TimeSpan.FromMilliseconds(_intervalMs)
         };
         _uiTimer.Tick += OnUiTick;
+        WindowLabel = "占用率 · " + PollingRate.FormatDuration(_intervalMs * HistoryLength);
     }
 
     // 点集只在这里创建一次。X 固定为 0..59，Y 为 0..100 的归一化坐标。
@@ -79,6 +80,8 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     public PointCollection GpuUsagePoints { get; } = CreatePoints();
 
     public bool IsActive => _isActive;
+    public int IntervalMs => _intervalMs;
+    public string WindowLabel { get => _windowLabel; private set => Set(ref _windowLabel, value); }
 
     /// <summary>折线数据已重填。Polyline 不会自动监听 PointCollection 的元素替换，
     /// 由 View 在事件里对每个线段调用 InvalidateVisual。</summary>
@@ -168,6 +171,19 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     public string GpuUsageNote => "整卡取各引擎（3D / Copy / Video…）最大值，与任务管理器一致";
     public string GpuMemoryNote => "全系统专用显存（DXCore），不是本进程口径";
 
+    /// <summary>修改采样/刷新间隔（毫秒）：运行中立即调整采样会话与 UI 定时器，越界值夹到 [Min, Max]。</summary>
+    public void SetInterval(int intervalMs)
+    {
+        int normalized = AppSettings.NormalizeInterval(intervalMs, AppSettings.DefaultPerformanceIntervalMs);
+        if (normalized == _intervalMs)
+            return;
+
+        _intervalMs = normalized;
+        _uiTimer.Interval = TimeSpan.FromMilliseconds(normalized);
+        UpdateWindowLabels();
+        _session?.SetInterval(normalized);
+    }
+
     public void Activate()
     {
         if (_disposed || _unavailable || _isActive)
@@ -194,11 +210,12 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
                         _latest = snapshot;
                 }
             },
-            collector.Dispose);
+            collector.Dispose,
+            _intervalMs);
         _session = session;
         session.Start();
         _uiTimer.Start();
-        StatusText = "1 Hz 采集 · 1 s 刷新 · 60 秒窗口";
+        UpdateWindowLabels();
         Log.WriteLine("[perf] activate");
     }
 
@@ -230,6 +247,18 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         Log.WriteLine("[perf] deactivate requested");
     }
 
+    private void UpdateWindowLabels()
+    {
+        string window = PollingRate.FormatDuration(_intervalMs * HistoryLength);
+        WindowLabel = "占用率 · " + window;
+
+        if (_isActive)
+        {
+            StatusText = $"{PollingRate.FormatHz(_intervalMs)} 采集 · " +
+                $"{PollingRate.FormatSeconds(_intervalMs)} 刷新 · {window}窗口";
+        }
+    }
+
     private void OnUiTick(object? sender, EventArgs e)
     {
         if (!_isActive)
@@ -248,7 +277,7 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
 
     private void Apply(MetricsSnapshot s)
     {
-        // 1Hz 采样直接进入历史窗口，并在同一个 tick 刷新文本与折线。
+        // 每个采样 tick 直接进入历史窗口，并在同一个 tick 刷新文本与折线。
         Push(_cpuSamples, s.CpuValid ? s.CpuUsagePercent : _cpuSamples[^1]);
         Push(_diskReadSamples, s.DiskValid ? s.DiskReadBytesPerSec : _diskReadSamples[^1]);
         Push(_diskWriteSamples, s.DiskValid ? s.DiskWriteBytesPerSec : _diskWriteSamples[^1]);
@@ -359,7 +388,6 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
     }
 
     // 只改已有 Point 的 Y，不新建 PointCollection。
-    // 从 1Hz 样本数组重填 60 个点，保证窗口始终是最近 60 秒。
     private static void Fill(PointCollection points, double[] samples, double max)
     {
         for (int i = 0; i < points.Count && i < samples.Length; i++)
@@ -410,5 +438,3 @@ public sealed class PerformanceViewModel : ObservableObject, IDisposable
         _uiTimer.Tick -= OnUiTick;
     }
 }
-
-

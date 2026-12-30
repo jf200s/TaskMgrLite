@@ -6,7 +6,7 @@ using TaskMgrLite.ViewModels;
 namespace TaskMgrLite.Views;
 
 /// <summary>
-/// 性能页。DataContext 由 MainWindow 注入 PerformanceViewModel；
+/// 性能页。DataContext 由 MainWindow 在首次进入性能页时注入 MainViewModel.PerformanceVM；
 /// 这里只做生命周期接线，不写采集逻辑。
 /// </summary>
 public partial class PerformanceView : UserControl
@@ -23,7 +23,7 @@ public partial class PerformanceView : UserControl
     }
 
     // 关键：Collapsed 的元素也会触发 Loaded，所以不能无条件 Activate；
-    // 只有真正可见时才启动 1Hz 采集线程。
+    // 只有真正可见时才启动采集线程。
     private void OnLoaded(object sender, RoutedEventArgs e)
         => SyncActivation();
 

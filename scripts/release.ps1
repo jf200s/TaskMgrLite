@@ -141,6 +141,12 @@ if ($Ui) {
     & $networkTest -Exe $selfExe
     if ($LASTEXITCODE -ne 0) { throw 'network view UI test failed' }
 
+    Write-Host "`n== ui: performance/settings ==" -ForegroundColor Cyan
+    $perfTest = Join-Path $PSScriptRoot 'test-performance-settings.ps1'
+    if (-not (Test-Path $perfTest)) { throw "missing UI test: $perfTest" }
+    & $perfTest -Exe $selfExe
+    if ($LASTEXITCODE -ne 0) { throw 'performance/settings UI test failed' }
+
     foreach ($searchDiag in @('--diag-search', '--diag-search-restore', '--diag-search-empty')) {
         Write-Host "`n== $searchDiag ==" -ForegroundColor Cyan
         $p = Start-Process -FilePath $selfExe -ArgumentList $searchDiag -Wait -PassThru
@@ -172,18 +178,20 @@ function Finalize-Package(
     Copy-Item (Join-Path $root 'LICENSE') (Join-Path $Stage 'LICENSE') -Force
 
     if (-not $IncludeRuntimeNotices) {
-        $readmeText = Get-Content $packageReadme -Raw
-        $readmeText = [regex]::Replace(
-            $readmeText,
-            '(?ms)\r?\n自包含发布包内含 \.NET 运行时，其许可条款与第三方声明随包附带，见解压目录下的\r?\n`LICENSE\.txt`（Microsoft \.NET Library 许可）和 `ThirdPartyNotices\.txt`。\r?\n?',
-            "`r`n")
-        $readmeText | Set-Content -Path $packageReadme -Encoding utf8NoBOM
-        @"
-
-Framework-dependent package requirement
-Install the matching .NET 11 Windows Desktop Runtime for win-x64 before running TaskMgrLite.exe.
-This package does not include the .NET runtime.
-"@ | Add-Content -Path $packageReadme -Encoding utf8NoBOM
+        # The runtime-notice paragraph is two lines: the first mentions .NET and
+        # the second mentions ThirdPartyNotices.txt. Match it with ASCII anchors
+        # so this script stays ASCII-only and works under Windows PowerShell 5.1.
+        $readmeText = [System.IO.File]::ReadAllText($packageReadme)
+        $nl = if ($readmeText.Contains("`r`n")) { "`r`n" } else { "`n" }
+        $noticePattern = '(?ms)\r?\n[^\r\n]*\.NET[^\r\n]*\r?\n[^\r\n]*`ThirdPartyNotices\.txt`[^\r\n]*\r?\n?'
+        $readmeText = [regex]::Replace($readmeText, $noticePattern, $nl)
+        $readmeText = $readmeText.TrimEnd([char[]]"`r`n") +
+            $nl + $nl +
+            'Framework-dependent package requirement' + $nl +
+            'Install the matching .NET 11 Windows Desktop Runtime for win-x64 before running TaskMgrLite.exe.' + $nl +
+            'This package does not include the .NET runtime.' + $nl
+        $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+        [System.IO.File]::WriteAllText($packageReadme, $readmeText, $utf8NoBom)
     }
 
     $docs = Join-Path $root 'docs'

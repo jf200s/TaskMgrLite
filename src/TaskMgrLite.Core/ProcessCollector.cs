@@ -22,8 +22,7 @@ public sealed class ProcessCollector : IDisposable
         public int LastSeenTick;
     }
 
-    private const int TickMs = 1000;
-    private const int PruneEveryTicks = 120;   // 两分钟清一次已退出进程的缓存
+    private const int PruneEveryTicks = 120;   // 每 120 个采集帧清一次已退出进程的缓存（默认 1Hz 约两分钟）
 
     private readonly ProcessEnumerator _enumerator = new();
     private readonly Dictionary<uint, ProcState> _state = new(1024);
@@ -31,7 +30,9 @@ public sealed class ProcessCollector : IDisposable
     private readonly List<uint> _pruneKeys = new(512);
     private readonly ManualResetEventSlim _stop = new(false);
     private readonly AutoResetEvent _refresh = new(false);
+    private readonly AutoResetEvent _intervalChanged = new(false);
     private readonly WaitHandle[] _wakeHandles;
+    private volatile int _tickMs;
     private readonly Thread _thread;
     private readonly int _cores = Environment.ProcessorCount;
     private readonly bool _logStats;
@@ -44,10 +45,11 @@ public sealed class ProcessCollector : IDisposable
     private EnumFailureLogPolicy _enumFailureLog;
     private volatile bool _disposed;
 
-    public ProcessCollector(bool logStats = false)
+    public ProcessCollector(bool logStats = false, int tickMs = AppSettings.DefaultProcessIntervalMs)
     {
         _logStats = logStats;
-        _wakeHandles = new WaitHandle[] { _stop.WaitHandle, _refresh };
+        _tickMs = AppSettings.NormalizeInterval(tickMs, AppSettings.DefaultProcessIntervalMs);
+        _wakeHandles = new WaitHandle[] { _stop.WaitHandle, _refresh, _intervalChanged };
 
         _thread = new Thread(Loop)
         {
@@ -64,6 +66,21 @@ public sealed class ProcessCollector : IDisposable
     public event Action<uint>? SampleFailed;
 
     public void Start() => _thread.Start();
+
+    /// <summary>当前采集间隔（毫秒），设置页修改后立即生效。</summary>
+    internal int IntervalMs => _tickMs;
+
+    /// <summary>修改采集间隔并唤醒采集循环立即按新节拍对齐；越界值夹到 [Min, Max]。</summary>
+    public void SetInterval(int tickMs)
+    {
+        int normalized = AppSettings.NormalizeInterval(tickMs, AppSettings.DefaultProcessIntervalMs);
+        if (normalized == _tickMs)
+            return;
+
+        _tickMs = normalized;
+        if (!_disposed)
+            _intervalChanged.Set();
+    }
 
     /// <summary>UI 右键“刷新”调用：唤醒采集线程立即采一次，不排队、不叠加。</summary>
     public void RequestRefresh()
@@ -85,14 +102,18 @@ public sealed class ProcessCollector : IDisposable
 
         while (!_stop.IsSet)
         {
-            // 空白处右键刷新：有信号就立刻采一次，采完重新对齐 1Hz 节拍。
+            // 空白处右键刷新：有信号就立刻采一次，采完重新对齐当前采集节拍。
             if (_refresh.WaitOne(0))
             {
                 manualRefresh = true;
                 nextDue = 0;
             }
 
+            if (_intervalChanged.WaitOne(0))
+                nextDue = 0;   // 间隔修改后立即按新节拍对齐
+
             long now = clock.ElapsedMilliseconds;
+            int tickMs = _tickMs;
 
             if (now < nextDue)
             {
@@ -105,6 +126,11 @@ public sealed class ProcessCollector : IDisposable
                     {
                         manualRefresh = true;
                         nextDue = 0;
+                        _intervalChanged.WaitOne(0); // 同时到来的间隔修改并入本次对齐
+                    }
+                    else if (signaled == 2)
+                    {
+                        nextDue = 0;                 // interval changed: align immediately
                     }
                 }
                 continue;
@@ -119,7 +145,7 @@ public sealed class ProcessCollector : IDisposable
             catch (Exception ex)
             {
                 Log.WriteLine("[collector] FAILED " + ex);
-                nextDue = clock.ElapsedMilliseconds + TickMs;
+                nextDue = clock.ElapsedMilliseconds + tickMs;
                 manualRefresh = false;
                 continue;
             }
@@ -137,13 +163,13 @@ public sealed class ProcessCollector : IDisposable
 
             if (manualRefresh)
             {
-                nextDue = clock.ElapsedMilliseconds + TickMs;
+                nextDue = clock.ElapsedMilliseconds + tickMs;
                 manualRefresh = false;
             }
             else
             {
-                nextDue += TickMs;
-                if (now - nextDue > 2000) nextDue = now + TickMs;   // 长时间卡住后不补跑
+                nextDue += tickMs;
+                if (now - nextDue > 2L * tickMs) nextDue = now + tickMs;   // 长时间卡住后不补跑
             }
         }
     }
@@ -320,6 +346,7 @@ public sealed class ProcessCollector : IDisposable
         {
             _stop.Dispose();
             _refresh.Dispose();
+            _intervalChanged.Dispose();
             _enumerator.Dispose();
         });
 

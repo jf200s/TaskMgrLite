@@ -14,9 +14,10 @@ internal sealed class MetricsSession
     private readonly Func<MetricsSnapshot> _sample;
     private readonly Action<MetricsSnapshot> _onSample;
     private readonly Action _disposeResources;
-    private readonly int _tickMs;
     private readonly ManualResetEventSlim _stop = new(false);
     private readonly Thread _thread;
+    private volatile int _tickMs;
+    private int _tickGeneration;
 
     private int _stopStarted;
 
@@ -24,12 +25,12 @@ internal sealed class MetricsSession
         Func<MetricsSnapshot> sample,
         Action<MetricsSnapshot> onSample,
         Action disposeResources,
-        int tickMs = 1000)
+        int tickMs = AppSettings.DefaultPerformanceIntervalMs)
     {
         _sample = sample;
         _onSample = onSample;
         _disposeResources = disposeResources;
-        _tickMs = tickMs;
+        _tickMs = AppSettings.NormalizeInterval(tickMs, AppSettings.DefaultPerformanceIntervalMs);
 
         _thread = new Thread(Loop)
         {
@@ -40,6 +41,19 @@ internal sealed class MetricsSession
     }
 
     public void Start() => _thread.Start();
+
+    /// <summary>当前采样间隔（毫秒）。修改在下一次调度时生效，越界值夹到 [Min, Max]。</summary>
+    internal int TickMs => _tickMs;
+
+    public void SetInterval(int tickMs)
+    {
+        int normalized = AppSettings.NormalizeInterval(tickMs, AppSettings.DefaultPerformanceIntervalMs);
+        if (normalized == _tickMs)
+            return;
+
+        _tickMs = normalized;
+        Interlocked.Increment(ref _tickGeneration);
+    }
 
     public void Stop()
     {
@@ -63,10 +77,17 @@ internal sealed class MetricsSession
         while (!_stop.IsSet)
         {
             long now = clock.ElapsedMilliseconds;
+            int tickMs = _tickMs;
+            int generation = Volatile.Read(ref _tickGeneration);
 
             if (now < next)
             {
                 _stop.Wait((int)Math.Min(next - now, 200));
+                if (generation != Volatile.Read(ref _tickGeneration))
+                {
+                    // 间隔被改：立即按新节拍重排，避免按旧间隔多睡一整轮。
+                    next = clock.ElapsedMilliseconds;
+                }
                 continue;
             }
 
@@ -78,7 +99,7 @@ internal sealed class MetricsSession
             catch (Exception ex)
             {
                 Log.WriteLine("[perf] sample failed " + ex.Message);
-                next = now + _tickMs;
+                next = now + tickMs;
                 continue;
             }
 
@@ -88,9 +109,9 @@ internal sealed class MetricsSession
             try { _onSample(snapshot); }
             catch (Exception ex) { Log.WriteLine("[perf] publish failed " + ex.Message); }
 
-            next += _tickMs;
-            if (now - next > 2000)
-                next = now + _tickMs;
+            next += tickMs;
+            if (now - next > 2L * tickMs)
+                next = now + tickMs;
         }
 
         Log.WriteLine("[perf] loop exit");

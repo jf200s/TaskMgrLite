@@ -14,7 +14,7 @@ public enum MainSection
     Performance
 }
 
-public sealed class MainViewModel : ObservableObject, IDisposable
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     // --fake 压测用的假数据源；真实模式下不启动。
     private readonly FakeProcessData _fake = new();
@@ -53,10 +53,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private ProcessViewMode _viewMode = ProcessViewMode.Tree;
 
-    // 顶层视图：进程 / 网络端口 / 性能。切换只影响可见性和对应采集器的生命周期，不动进程集合。
-    private MainSection _section = MainSection.Processes;
-    private NetworkViewModel? _network;
-
     // 列排序状态。属于视图层但不属于某个模式：平铺交给视图排序，
     // 树形只排同级、父子仍然相邻。挂在 VM 上，模式切换和提权恢复共用同一份事实。
     private SortState _sort = SortState.Empty;
@@ -68,14 +64,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _searchText = string.Empty;
     private string _appliedSearchText = string.Empty;
     private string _statusText = "就绪";
-    private readonly string _modeText;
+    private string _modeText = string.Empty;
 
-    public MainViewModel(bool useRealData, bool stats, bool probeExit, UiState? restore = null)
+    public MainViewModel(
+        bool useRealData,
+        bool stats,
+        bool probeExit,
+        UiState? restore = null,
+        AppSettings? settings = null,
+        string? settingsPath = null)
     {
         UseRealData = useRealData;
         _statsEnabled = stats;
         _probeExit = probeExit;
-        _modeText = useRealData ? "真实数据 · 1Hz 采集线程" : $"假数据 · {FakeProcessData.Total} 行（--fake）";
+        InitializeSettings(settings, settingsPath);
+        _modeText = BuildModeText();
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         // 提权重启恢复：直接初始化字段，不走 SearchText setter 的 150ms 防抖。
@@ -138,16 +141,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // 列头排序箭头用。树形下排序同样生效（只排同级），箭头不变暗。
     public string? SortKey => _sort.Key;
     public ListSortDirection SortDirection => _sort.Direction;
-
-    public NetworkViewModel NetworkVM => _network ??= new NetworkViewModel(
-        _dispatcher, ProcessIdentity.TryGetLiveCreateTime, ProcessIdentity.TryGetLiveIdentity);
-    public RelayCommand ShowProcessesCommand { get; }
-    public RelayCommand ShowNetworkCommand { get; }
-    public RelayCommand ShowPerformanceCommand { get; }
-
-    public bool IsProcessView => _section == MainSection.Processes;
-    public bool IsNetworkView => _section == MainSection.Network;
-    public bool IsPerformanceView => _section == MainSection.Performance;
 
     public ProcessRowViewModel? SelectedRow
     {
@@ -256,25 +249,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         if (_probeExit)
-        {
-            var quit = new DispatcherTimer(DispatcherPriority.Background)
-            {
-                Interval = TimeSpan.FromMilliseconds(3000)
-            };
-            quit.Tick += (_, _) =>
-            {
-                quit.Stop();
-                Application.Current.Shutdown();
-            };
-            quit.Start();
-        }
+            TaskMgrLite.Diagnostics.StartupProbe.ScheduleExit();
     }
 
     // ---------------- 采集线程 ----------------
 
     private void StartCollector()
     {
-        _collector = new ProcessCollector(logStats: _statsEnabled);
+        _collector = new ProcessCollector(logStats: _statsEnabled, tickMs: _settings.ProcessIntervalMs);
         _collector.SnapshotReady += OnSnapshotReady;
         _collector.SampleFailed += OnSampleFailed;
         _collector.Start();
@@ -449,44 +431,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _sort.Direction);
     }
 
-    private void ShowProcesses()
-    {
-        if (_section == MainSection.Processes) return;
-        _section = MainSection.Processes;
-        _network?.Deactivate();
-        NotifySectionChanged();
-    }
-
-    private void ShowNetwork()
-    {
-        if (_section == MainSection.Network) return;
-        _section = MainSection.Network;
-        if (UseRealData) NetworkVM.Activate();
-        else NetworkVM.ShowUnavailable("假数据模式不读取真实端口");
-        NotifySectionChanged();
-    }
-
-    private void ShowPerformance()
-    {
-        if (_section == MainSection.Performance) return;
-        _section = MainSection.Performance;
-        _network?.Deactivate();
-        NotifySectionChanged();
-    }
-
-    private void NotifySectionChanged()
-    {
-        OnPropertyChanged(nameof(IsProcessView));
-        OnPropertyChanged(nameof(IsNetworkView));
-        OnPropertyChanged(nameof(IsPerformanceView));
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
 
         _network?.Dispose();
+        _performance?.Dispose();
         _fake.StopMutating();
         _statsTimer.Stop();
         _searchDebounce.Stop();

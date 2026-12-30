@@ -67,6 +67,14 @@ public static partial class SelfTest
         Check("port known processes map captures identity", PortKnownProcessesMapUsesCreateTimeAndName);
         Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
         Check("main section state tracks performance", MainSectionStateTracksPerformance);
+        Check("performance vm owned by main viewmodel", PerformanceVmOwnedByMainViewModel);
+        Check("app settings defaults and normalize", AppSettingsDefaultsAndNormalize);
+        Check("app settings typed validation", AppSettingsTypedValidation);
+        Check("app settings store round-trips", AppSettingsStoreRoundTrip);
+        Check("polling rate formatting", PollingRateFormatting);
+        Check("apply settings updates runtime vms", ApplySettingsUpdatesRuntimeVms);
+        Check("runtime interval setters clamp", RuntimeIntervalSettersClamp);
+        Check("port owner cache handles concurrent resolve", PortOwnerCacheHandlesConcurrentResolve);
         Check("sort next flips same key", SortNextFlipsSameKey);
         Check("sort next resets on new key", SortNextResetsOnNewKey);
         Check("sort state only reaches the flat view", SortStateModeGate);
