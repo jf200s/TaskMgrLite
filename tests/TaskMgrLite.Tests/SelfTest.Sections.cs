@@ -3,8 +3,8 @@ using TaskMgrLite.ViewModels;
 namespace TaskMgrLite.Core;
 
 /// <summary>
-/// 顶层导航状态的自检。性能视图虽然由 MainWindow 持有具体 VM，
-/// 当前分区仍由 MainViewModel 维护，避免出现“性能页可见但 VM 仍认为是进程页”。
+/// 顶层导航状态与启动入口的自检。MainViewModel 统一持有分区状态和性能 VM，
+/// 避免出现“性能页可见但 VM 仍认为是进程页”，或提前启动与 Loaded 重复加载数据。
 /// </summary>
 public static partial class SelfTest
 {
@@ -55,6 +55,25 @@ public static partial class SelfTest
 
             vm.ShowPerformanceCommand.Execute(null);
             True(ReferenceEquals(first, vm.PerformanceVM), "performance vm survives section round trip");
+        }
+        finally
+        {
+            vm.Dispose();
+        }
+    }
+
+    private static void StartupDataIsIdempotent()
+    {
+        var vm = new MainViewModel(useRealData: false, stats: false, probeExit: false);
+
+        try
+        {
+            vm.StartData();
+            True(vm.Rows.Count == FakeProcessData.Total, "early startup loads fake rows once");
+
+            vm.StartData();
+            vm.Start();   // Loaded 的常规入口与提前入口重叠时必须保持幂等。
+            True(vm.Rows.Count == FakeProcessData.Total, "repeated startup does not reload rows");
         }
         finally
         {

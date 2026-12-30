@@ -59,6 +59,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
 
     private int _uiPending;
     private bool _firstApplied;
+    private bool _dataStarted;
 
     private readonly DispatcherTimer _searchDebounce;
     private string _searchText = string.Empty;
@@ -229,29 +230,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// <summary>搜索有生效但一条也不匹配：列表需要明确说“没有匹配”，而不是留一片空白。</summary>
     public bool IsEmptySearchResult => VisibleCount == 0 && !string.IsNullOrWhiteSpace(_appliedSearchText);
 
-    public void Start()
-    {
-        if (UseRealData)
-        {
-            StartCollector();
-        }
-        else
-        {
-            LoadFakeRows();
-            TaskMgrLite.Diagnostics.StartupProbe.MarkDataReady();
-            _fake.StartMutating(() => Rows);
-        }
-
-        if (_statsEnabled)
-        {
-            Log.WriteLine("[stats] 采样开始：专用工作集 / 工作集 / 私有提交 / Gen2 / 句柄 / 分配速率");
-            _statsTimer.Start();
-        }
-
-        if (_probeExit)
-            TaskMgrLite.Diagnostics.StartupProbe.ScheduleExit();
-    }
-
     // ---------------- 采集线程 ----------------
 
     private void StartCollector()
@@ -318,8 +296,11 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         int count = snapshot.Count;
         ProcessSample[] buffer = snapshot.Buffer;
         _table.BeginSnapshot(buffer, count);
-        _fileDescriptions?.EnqueueFromSnapshot(
-            buffer, count, !string.IsNullOrWhiteSpace(_appliedSearchText));
+        if (!string.IsNullOrWhiteSpace(_appliedSearchText))
+        {
+            _fileDescriptions?.EnqueueFromSnapshot(
+                buffer, count, searchActive: true);
+        }
 
         // 1) 已退出（含 PID 复用的旧 key）
         _table.RemoveDead(_deadRows);
@@ -354,9 +335,24 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         {
             _firstApplied = true;
             TaskMgrLite.Diagnostics.StartupProbe.MarkDataReady();
+
+            // 文件描述只服务搜索，不占真实数据首帧；首帧后的空闲期仍做原来的 48 项有限预热。
+            if (_fileDescriptions is not null && string.IsNullOrWhiteSpace(_appliedSearchText))
+            {
+                _dispatcher.BeginInvoke(
+                    DispatcherPriority.ApplicationIdle,
+                    new Action(WarmupFileDescriptions));
+            }
+
             if (_statsEnabled)
                 _stats.LogFirstSnapshotCrossCheck(_table.Count);
         }
+    }
+
+    private void WarmupFileDescriptions()
+    {
+        if (_disposed || !string.IsNullOrWhiteSpace(_appliedSearchText)) return;
+        _fileDescriptions?.EnqueueWarmupFromNodes(_table.Nodes, _table.NodeCount);
     }
 
     // ---------------- Round 3：命令行 / 结束进程 ----------------

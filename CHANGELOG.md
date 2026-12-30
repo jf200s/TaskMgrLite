@@ -55,10 +55,11 @@
 - 新增端口 TCP4/TCP6/UDP4/UDP6 合成布局测试、截断表拒绝测试和磁盘读写字段合成偏移测试，生产解析器与测试共用同一字段读取路径。
 - `MainSection` 增加 `Performance`，性能页切换现在由统一顶层导航状态驱动，性能页不会再把 VM 状态伪装成 `Processes`。
 - `MainWindow.xaml.cs` 拆为窗口外壳、导航、进程操作和列表交互四个 partial 文件，保持 XAML 事件名和字段不变。
-- 文件描述服务改为分阶段加载：无搜索时只预热最多 48 个候选，搜索词真正应用且非空时加载当前进程集合，后续快照只补充新进程；原有按 `ProcKey` 和路径的有界缓存继续生效。
+- 文件描述服务改为分阶段加载：无搜索时在首个真实数据帧后空闲预热最多 48 个候选，搜索词真正应用且非空时加载当前进程集合，后续快照只补充新进程；原有按 `ProcKey` 和路径的有界缓存继续生效。
 - `release.ps1` 同时生成自包含 ReadyToRun 包和 framework-dependent 包。后者不带 .NET 运行时、不启用 ReadyToRun，包内 README 明确要求匹配的 .NET 11 Windows Desktop Runtime；两个包都生成 SHA256，发布工作流同时上传两种包。
 - 新增“设置”对话框（左侧导航底部按钮）与 `AppSettings`/`AppSettingsStore`：进程采集、网络端口轮询、性能采集三条管线可分别自定义间隔（200–10000ms），保存后立即生效并持久化到 `%LOCALAPPDATA%\TaskMgrLite\settings.json`，启动时读回；`ProcessCollector`/`MetricsSession` 用唤醒事件即时对齐新节拍，`NetworkViewModel.SetInterval` 重启单飞循环但保留已加载行与搜索状态，性能页折线窗口文案随间隔更新。`MainViewModel` 新增 `MainViewModel.Settings.cs` partial，基线由 716 修正为 713。
 - 性能 VM 所有权收归 `MainViewModel`：新增 `MainViewModel.Sections.cs` partial，`_performance`/`PerformanceVM` 与 `ShowProcesses`/`ShowNetwork`/`ShowPerformance`/`NotifySectionChanged` 都放回 VM，切分区时由 VM 自己的命令激活/停用，`ApplySettings` 直接调 `PerformanceVM.SetInterval` 并删掉 `SettingsChanged` 事件与窗口侧订阅；`MainWindow` 不再持有 `PerformanceViewModel`，只在首次进入性能页时注入 `PerformanceViewControl.DataContext` 并保留 `Visibility` 切换。`MainViewModel.cs` 从 713 降到 667 行，基线同步下调。
+- 启动首帧专项：首份进程采集提前与主窗口 XAML 初始化并行，`Loaded` 直接应用已产出的快照；网络和性能视图改为首次进入时才创建；无搜索文件描述预热与可见行命令行扫描移到首帧后的空闲期。保持“进程创建→真实列表首个绘制完成帧”的测量口径不变。启动入口拆到 `MainViewModel.Startup.cs`，`MainViewModel.cs` 行数基线随拆分降到 663。
 
 - 测试与诊断代码拆分为独立控制台工程 `tests/TaskMgrLite.Tests`：自带断言 runner，保持零 NuGet 依赖，不进入发布包。
 - 发布 exe 移除 `--selftest` / `--diag-perf` / `--diag-round3` / `--diag-round4` 实现；保留同名参数检测，命中时提示迁移并以退出码 2 结束。
@@ -90,6 +91,8 @@
 - 新增自检负对照脚本 `scripts/test-negative-control.ps1`（可选 `-Filter`）：临时向生产代码注入确定性 bug 并重新 `dotnet build`，确认 `--selftest` 命中预期 `[test] FAIL` 用例后按原始字节恢复并校验 SHA256；默认日志写 `%TEMP%`，不接进快速 `check.ps1`。
 - 端口 owner 缓存的并发回归与自定义轮询自检：`PortOwnerIdentityCache.Resolve` 加私有锁，覆盖快速切走/切回网络页时旧会话在途轮询与新会话并发 `Resolve` 的场景（`port owner cache handles concurrent resolve`）；`AppSettings` 归一/校验/解析/持久化、频率文案格式、`ApplySettings` 下发到 VM、`ProcessCollector`/`MetricsSession`/`PerformanceViewModel` 间隔钳制与折线窗口文案各有独立用例；性能 VM 所有权收归 `MainViewModel` 后新增 `performance vm owned by main viewmodel` 用例。
 - 新增 UIA 回归脚本 `scripts/test-performance-settings.ps1` 并接入 `check.ps1 -Ui` 与 `release.ps1 -Ui`：自动跑进程→性能→网络→进程三页切换（含懒创建性能 VM、走到端口页后性能页从树里消失）、打开设置对话框校验默认值/拒绝非法输入/自定义间隔即时生效（2.5Hz 进程、2.86Hz 网络、2Hz 性能且折线窗口变 30 秒）、设置持久化与恢复默认、关闭窗口后干净退出且退出码为 0；脚本启动前备份并移走用户 `settings.json`，`finally` 原样恢复。为可自动化补齐了 `PerformanceStatus`、`PerformanceWindowLabel`、`ModeText`、`SettingsSaveButton`、`SettingsCancelButton`、`SettingsResetButton` 的 `AutomationId`。
+- 启动专项新增 `startup data is idempotent` 回归；最终 `check.ps1 -Ui -StartupRuns 3` 通过：159 项自检 0 失败，文件规模 137 files / 0 failures / 0 warnings，`diag-perf`、`diag-round3`、`diag-round4`、树形/平铺选中、右键菜单、网络视图、性能/设置和三个搜索诊断均通过。
+- 启动专项最终同机 A→B→B→A 循环、每个版本 12 次热启动：优化前中位 1225.4ms（1179.3–1263.2），最终版 1146.1ms（1101.4–1202.1），减少 79.3ms，约 6.5%；没有达到 2 倍，也没有改测量口径。纯暗色对照只再快约 80ms，保留现有 Mica 外观；复合 R2R 热启动只再快约 70ms，却增加约 20MB 且本次冷启动更慢，未采用。原始 CSV 与完整门禁日志保存在 `artifacts/startup-opt/`。
 
 ## [0.1.05] - 2026-11-27
 

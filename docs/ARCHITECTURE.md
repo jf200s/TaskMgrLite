@@ -71,8 +71,9 @@ Log.Initialize
 → StartupProbe.Begin
 → AppSettingsStore.Load() 读回自定义轮询间隔（文件缺失、损坏或版本不符回落默认值）
 → new MainViewModel(useRealData, stats, probeExit, restore, settings)
+→ vm.StartData()（首份采集与窗口 XAML 初始化并行，幂等入口见 MainViewModel.Startup.cs）
 → new MainWindow { DataContext = vm }
-→ window.Closed 挂 vm.Dispose；window.Loaded 挂 vm.Start()
+→ window.Closed 挂 vm.Dispose；window.Loaded 挂 vm.Start() 和 vm.ApplyLatestSnapshot()
 → StartupProbe.Attach(window)
 → window.Show()
 ```
@@ -91,7 +92,7 @@ Log.Initialize
 ## 4. 外壳与分区切换
 
 - 左侧导航是三个 `RadioButton`（进程、网络端口、性能），右侧三个宿主容器并列，靠改 `Visibility` 切换。
-- `MainSection` 枚举包含 `Processes`、`Network` 和 `Performance`。`MainViewModel` 通过三个命令维护互斥的顶层分区状态，并统一拥有三个 VM 的生命周期：`NetworkVM` / `PerformanceVM` 懒创建，切分区时由对应命令激活或停用，`Dispose` 时一并释放（`PerformanceVM` 也随 `MainViewModel` 的释放）。`MainWindow` 只负责宿主容器可见性、首次进入性能页时注入 `PerformanceView` 的 `DataContext`，以及打开设置对话框。
+- `MainSection` 枚举包含 `Processes`、`Network` 和 `Performance`。`MainViewModel` 通过三个命令维护互斥的顶层分区状态，并统一拥有三个 VM 的生命周期：`NetworkVM` / `PerformanceVM` 懒创建，切分区时由对应命令激活或停用，`Dispose` 时一并释放（`PerformanceVM` 也随 `MainViewModel` 的释放）。`NetworkView` 和 `PerformanceView` 也只由 `MainWindow.Navigation` 在首次进入对应分区时创建并注入 `DataContext`，隐藏页面不占启动路径；窗口还负责宿主容器可见性和打开设置对话框。
 - 切走即停：切到进程或网络时先停性能采集，切到性能时停掉端口轮询，再激活性能页。进程采集不受分区影响，始终常驻（§11）。
 - `IsProcessView`、`IsNetworkView` 和 `IsPerformanceView` 反映当前顶层分区，状态恢复和 UI 导航共用同一份事实。
 - 左侧导航底部有“设置”按钮，打开 `Views/SettingsWindow` 模态对话框（`MainWindow.OnSettingsClick`）：三条管线的轮询间隔分别输入、校验（`AppSettings.TryParse` / `TryCreate`，范围 200–10000ms）并保存到 `%LOCALAPPDATA%\TaskMgrLite\settings.json`（`AppSettingsStore`）。`MainViewModel.ApplySettings` 落地后立即把新间隔直接下发到三条管线（`ProcessCollector.SetInterval` / `NetworkViewModel.SetInterval` / `PerformanceViewModel.SetInterval`）。`App.OnStartup` 在构造 VM 前用 `AppSettingsStore.Load()` 读回设置；文件缺失、损坏或版本不符回落默认值。`--fake` 的进程列表仍按 1Hz 改写，不受进程设置影响。
@@ -117,7 +118,7 @@ UI 线程
   2. `Take()` 之后所有权归 UI，UI 必须释放，写在 `PullSnapshot` 的 `finally` 里。
   3. UI 不接管时只能走 `DiscardLatest()`，例如 `BeginInvoke` 失败。
 - **背压**：槽位覆盖式只留最新一帧；`_uiPending` 保证 UI 线程最多挂一个待处理的拉取；连续的手动刷新合并成一次。
-- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 文件描述按搜索状态做一次有限预热或把当前集合入队 → 删除死行并清掉它的懒加载缓存 → 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。枚举或解析失败时不向 `SnapshotSlot` 发布快照（不顶掉槽内最后一份好数据），改由 `SampleFailed` 事件通知 UI 在状态栏显示失败码，进程列表停在上一帧不清空。
+- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 仅在搜索生效时把当前集合送入文件描述队列 → 删除死行并清掉它的懒加载缓存 → 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。无搜索时的 48 项有限预热改在首帧打点之后以 `ApplicationIdle` 优先级执行，不与真实数据首帧争用；`window.Loaded` 对已提前产出的首份快照直接调用 `ApplyLatestSnapshot`，不再多等一次 Dispatcher 回合。枚举或解析失败时不向 `SnapshotSlot` 发布快照（不顶掉槽内最后一份好数据），改由 `SampleFailed` 事件通知 UI 在状态栏显示失败码，进程列表停在上一帧不清空。
 - **CPU 百分比**是占全机总容量的比例，由相邻两帧的 `UserTime + KernelTime` 差值得出。新出现的进程第一帧没有基准，值是 `-1`，显示为“—”。
 
 ## 6. 状态分层：从快照到可见行
@@ -152,13 +153,13 @@ Rows（BulkObservableCollection）→ ListCollectionView → ListView 虚拟化
 - **折叠剪枝**有两个时机：每帧按“进程已退出”剪，搜索期间也照剪；展平后按“当前没有子节点”剪，搜索生效时跳过这一步，否则清空搜索后折叠状态会丢。
 - **折叠时的选中迁移**：折叠选中行的祖先时，选中迁到被折叠的节点，详情面板因此不清空。必须先重建可见行，再设 `SelectedRow`，否则 ListView 删除被隐藏的行时会把 TwoWay 绑定清成 null。
 - **排序**：树形只排同级，父子始终相邻。默认按名称（忽略大小写），PID 和创建时间决胜；数值列的方向只作用于排序列。顺序不是实时的，只有排序列、方向或组成员变化才重排，数值每秒变化不会让行跳动。平铺模式下把 `SortDescription` 交给 `ListCollectionView`，没点列头时保持系统枚举顺序；切回树形必须清空视图排序，否则父子被打散。
-- **搜索**：150ms 防抖，平铺 `FilterRow` 与树形 `MarkIncluded` 共用 `ProcessFilter` 按映像名、文件描述或 PID 子串匹配，命令行不参与。无搜索时只做一次 48 项有限预热，搜索词真正应用且非空时把当前进程集合加入队列，后续快照只补充新进程。文件描述通过 `TreeVisibility.Rebuild` 旁传索引对齐的复用数组给树过滤，平铺则实时查 `FileDescriptionService`，两边选中集合一致；描述后台补齐后只在搜索词非空且未 Dispose 时合并刷新（树形重建 `Rows`，平铺 `View.Refresh()`），稳态展平零分配。树形下由匹配的行重建森林，父进程不匹配的行升为根，此时 `Rows` 只含匹配行，进程总数要取行表而不是 `Rows.Count`；平铺下靠 `View.Filter` 隐藏行，`Rows` 仍是全量。
+- **搜索**：150ms 防抖，平铺 `FilterRow` 与树形 `MarkIncluded` 共用 `ProcessFilter` 按映像名、文件描述或 PID 子串匹配，命令行不参与。无搜索时只在首个真实数据帧后做一次 48 项有限空闲预热，搜索词真正应用且非空时把当前进程集合加入队列，后续快照只补充新进程。文件描述通过 `TreeVisibility.Rebuild` 旁传索引对齐的复用数组给树过滤，平铺则实时查 `FileDescriptionService`，两边选中集合一致；描述后台补齐后只在搜索词非空且未 Dispose 时合并刷新（树形重建 `Rows`，平铺 `View.Refresh()`），稳态展平零分配。树形下由匹配的行重建森林，父进程不匹配的行升为根，此时 `Rows` 只含匹配行，进程总数要取行表而不是 `Rows.Count`；平铺下靠 `View.Filter` 隐藏行，`Rows` 仍是全量。
 - **集合同步**：`ListCollectionView` 不支持多元素 Add 通知，批量变更只能发一次 `Reset`。期望序列与当前集合的数量差超过 32，或调用方强制时，整表 `ReplaceAll`；其余走增量的插入、删除和移动。`Reset` 会让 ListView 清掉选中，重建后要把选中补回。
 - **不用 TreeView**：WPF 的 `TreeView` 虚拟化不可用，所以用扁平可见行加 ListView 虚拟化，展开和折叠只改可见行集合，不碰控件树。
 
 ## 7. 懒加载详情
 
-采集热路径不调用 `OpenProcess`。三项行详情由两个专用服务读取；文件描述由 `FileDescriptionService` 在后台分阶段加载。无搜索时只预热最多 48 个候选，搜索词非空时加载当前进程集合，后续快照补充新进程（`FileDescriptionReader` 用 `PROCESS_QUERY_LIMITED_INFORMATION` 开句柄、`GetProcessTimes` 核对创建时间、`QueryFullProcessImageNameW` 取路径，再读 `FileVersionInfo.FileDescription`；句柄返回 `AccessDenied` 时仅由 `SeDebugProcessOpener` 在当前进程已持有提升管理员令牌的前提下开启一次 `SeDebugPrivilege` 并重试一次开句柄（非管理员或其他错误不碰令牌、不重试，其他流程不接入）；按 `ProcKey` 缓存上限 2048、worker 内按路径 LRU 512 去重，描述缺失或读取失败负缓存为 null）：
+采集热路径不调用 `OpenProcess`。三项行详情由两个专用服务读取；文件描述由 `FileDescriptionService` 在后台分阶段加载。无搜索时只在首个真实数据帧后预热最多 48 个候选，搜索词非空时加载当前进程集合，后续快照补充新进程（`FileDescriptionReader` 用 `PROCESS_QUERY_LIMITED_INFORMATION` 开句柄、`GetProcessTimes` 核对创建时间、`QueryFullProcessImageNameW` 取路径，再读 `FileVersionInfo.FileDescription`；句柄返回 `AccessDenied` 时仅由 `SeDebugProcessOpener` 在当前进程已持有提升管理员令牌的前提下开启一次 `SeDebugPrivilege` 并重试一次开句柄（非管理员或其他错误不碰令牌、不重试，其他流程不接入）；按 `ProcKey` 缓存上限 2048、worker 内按路径 LRU 512 去重，描述缺失或读取失败负缓存为 null）：
 
 | 数据 | 读取者 | 原生 API | 触发 | 缓存 |
 |---|---|---|---|---|
@@ -167,7 +168,7 @@ Rows（BulkObservableCollection）→ ListCollectionView → ListView 虚拟化
 | 用户名 | `ProcessDetailsReader.ReadUserName` | `OpenProcessToken` 加 `LookupAccountSidW` | 行被选中 | 同上 |
 
 - `RowDetailsLoader` 是门面。`CommandLineService` 和 `ProcessDetailsService` 同构：各有一个专用后台线程（`TaskMgrLite.CommandLine`、`TaskMgrLite.Details`）和一条有界队列，用 `_pending` 集合挡住重复入队。
-- 可视区的命令行扫描由 `MainWindow` 在滚动、选中、容器生成等事件后触发，同一轮布局的多次事件合并成一次，只遍历已生成容器且可见的行。
+- 可视区的命令行扫描由 `MainWindow` 在滚动、选中、容器生成等事件后触发，同一轮布局的多次事件合并成一次，以 `ApplicationIdle` 优先级遍历已生成容器且可见的行；用户直接选中行时仍由 `RowDetailsLoader` 立即请求选中行，不等待空闲扫描。
 - 读命令行前先用 `GetProcessTimes` 核对创建时间，PID 已被复用时返回 `ProcessReused`。
 - 没有取消机制。进程退出或 PID 复用时通过 `Forget` 清掉它的缓存。结果回到 UI 线程之后、写缓存和回调之前，用行表判断进程是否仍存活，已经不存活就丢弃；行表只能在 UI 线程访问。
 - 负缓存的 30 秒是惰性过期：没有定时器，只有该行再次被请求时才发现过期并重读。

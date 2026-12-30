@@ -7,6 +7,9 @@ namespace TaskMgrLite;
 
 public partial class MainWindow
 {
+    private NetworkView? _networkView;
+    private PerformanceView? _performanceViewControl;
+
     /// <summary>
     /// 三个顶层视图共用同一组 RadioButton。Checked 是唯一入口，鼠标、键盘和 UIA
     /// 的 SelectionItemPattern 都会走到这里。
@@ -44,6 +47,12 @@ public partial class MainWindow
 
     private void ShowNetworkSection(MainViewModel vm)
     {
+        if (_networkView is null)
+        {
+            _networkView = new NetworkView { DataContext = vm.NetworkVM };
+            NetworkHost.Children.Add(_networkView);
+        }
+
         ProcessHost.Visibility = Visibility.Collapsed;
         NetworkHost.Visibility = Visibility.Visible;
         PerformanceHost.Visibility = Visibility.Collapsed;
@@ -54,15 +63,23 @@ public partial class MainWindow
     private void ShowPerformanceSection(MainViewModel vm)
     {
         // 分区状态和性能页生命周期（激活 / 假数据闩锁）都在 MainViewModel；
-        // 窗口只负责可见性和首次注入视图 DataContext（保留首次进入才创建性能 VM 的懒语义）。
+        // 视图本身也延迟到首次进入时创建，避免启动时初始化整套图表。
         vm.ShowPerformanceCommand.Execute(null);
 
         ProcessHost.Visibility = Visibility.Collapsed;
         NetworkHost.Visibility = Visibility.Collapsed;
-        PerformanceHost.Visibility = Visibility.Visible;
 
-        if (!ReferenceEquals(PerformanceViewControl.DataContext, vm.PerformanceVM))
-            PerformanceViewControl.DataContext = vm.PerformanceVM;
+        if (_performanceViewControl is null)
+        {
+            _performanceViewControl = new PerformanceView { DataContext = vm.PerformanceVM };
+            PerformanceHost.Children.Add(_performanceViewControl);
+        }
+        else if (!ReferenceEquals(_performanceViewControl.DataContext, vm.PerformanceVM))
+        {
+            _performanceViewControl.DataContext = vm.PerformanceVM;
+        }
+
+        PerformanceHost.Visibility = Visibility.Visible;
     }
 
     private void OnExpanderClick(object sender, RoutedEventArgs e)

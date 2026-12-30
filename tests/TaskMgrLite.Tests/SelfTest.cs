@@ -68,6 +68,7 @@ public static partial class SelfTest
         Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
         Check("main section state tracks performance", MainSectionStateTracksPerformance);
         Check("performance vm owned by main viewmodel", PerformanceVmOwnedByMainViewModel);
+        Check("startup data is idempotent", StartupDataIsIdempotent);
         Check("app settings defaults and normalize", AppSettingsDefaultsAndNormalize);
         Check("app settings typed validation", AppSettingsTypedValidation);
         Check("app settings store round-trips", AppSettingsStoreRoundTrip);

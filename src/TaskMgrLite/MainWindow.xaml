@@ -409,15 +409,10 @@
 
     </DockPanel>
 
-        <!-- 网络端口视图：DataContext 由 MainWindow 注入 NetworkVM -->
-        <Grid x:Name="NetworkHost" Visibility="Collapsed">
-            <views:NetworkView DataContext="{Binding NetworkVM}" />
-        </Grid>
+        <!-- 隐藏页面不在启动路径创建；首次进入时由 MainWindow.Navigation 注入对应视图。 -->
+        <Grid x:Name="NetworkHost" Visibility="Collapsed" />
 
-        <!-- 性能视图：VM 由 MainViewModel 持有；首次进入性能页时由窗口注入 DataContext -->
-        <Grid x:Name="PerformanceHost" Visibility="Collapsed">
-            <views:PerformanceView x:Name="PerformanceViewControl" />
-        </Grid>
+        <Grid x:Name="PerformanceHost" Visibility="Collapsed" />
 
         </Grid>
 

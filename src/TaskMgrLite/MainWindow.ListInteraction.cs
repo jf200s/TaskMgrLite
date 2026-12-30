@@ -82,7 +82,7 @@ public partial class MainWindow
         _commandLineScanQueued = true;
 
         Dispatcher.BeginInvoke(
-            DispatcherPriority.Background,
+            DispatcherPriority.ApplicationIdle,
             new Action(() =>
             {
                 _commandLineScanQueued = false;
