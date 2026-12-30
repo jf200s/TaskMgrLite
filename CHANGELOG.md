@@ -83,7 +83,7 @@
 - `PortOwnerIdentityCache.Resolve` 并发回归修复：缓存内部 `LruCache` 不加锁，网络页快速切走再切回时旧会话在途轮询可能与新会话同时改写缓存；入口加私有锁串行化，`Count` 读取同步加锁。
 - `release.ps1` PowerShell 5.1 回归修复：framework-dependent 分支不再使用仅 pwsh 7 支持的 `-Encoding utf8NoBOM` 和含中文字面量的正则，改为 `[System.IO.File]::ReadAllText`/`WriteAllText` 配 `UTF8Encoding($false)`，正则只匹配 ASCII 锚点；脚本恢复纯 ASCII，Windows PowerShell 5.1 与 pwsh 7 均可解析并正确生成包内 README。
 - 文档一致性：`docs/ARCHITECTURE.md` 的分层守卫说明改为与实际一致（扫描 `TaskMgrLite.Core.dll` 全部类型，不再是“只扫描测试程序集”）；README 双包基线说明不再把三组不同轮次数据写成“上面两组”，标题去掉误导性的“更新于 2026-12-30”，并补自定义轮询与并发缓存的说明。
-- README 性能基线按 2026-12-30 重新实测（当前构建，含 Unreleased 改动）：自包含 R2R 两轮热启动中位 1269ms / 1177ms（首样本单列），framework-dependent 热启动中位 1190ms；115 秒长跑专用工作集 mean 71.6 / max 78.3MB、统计分配 mean 0.09MB/s（max 1.78MB/s），140 秒轮 max 83.2MB、统计分配 mean 0.34MB/s（t≈128s 一次 Gen0 回收附近 10.53MB/s 单点尖峰），Gen2=0；包体 137.7MB 解压 / 61.8MB zip、framework-dependent 0.47MB 解压 / 0.3MB zip。0.2.00 历史基线保留并明确分开不合并；同步更新“硬核特性”与“已知限制”中的启动、分配、体积与 800ms 目标表述。
+- README 性能基线按 2026-12-30 重新实测（当前构建，含 Unreleased 改动）：自包含 R2R 两轮热启动中位 1269ms / 1177ms（首样本单列），framework-dependent 热启动中位 1190ms；115 秒长跑专用工作集 mean 71.6 / max 78.3MB、统计分配 mean 0.09MB/s（max 1.78MB/s），140 秒轮 max 83.2MB、统计分配 mean 0.34MB/s（t≈128s 一次 Gen0 回收附近 10.53MB/s 单点尖峰），Gen2=0；包体 137.7MB 解压 / 61.8MB zip、framework-dependent 0.47MB 解压 / 0.3MB zip。0.2.00 历史基线保留并明确分开不合并；同步更新“硬核特性”与“已知限制”中的启动、分配、体积与 800ms 目标表述。同日交替 A/B 对照显示 0.2.00 包与当前构建在同一时段无差异（启动中位 1817ms 对 1805ms；0.2.00 包当日专用工作集 max 83.1MB，同轮负载下 83MB 级别不是当前构建回归），README 已把 0.2.00 的 812ms/69MB 标注为低负载历史快照，避免读者误读为约 45% 的启动回归。
 
 ### 测试
 
