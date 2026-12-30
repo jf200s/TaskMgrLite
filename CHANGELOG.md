@@ -51,6 +51,13 @@
 
 ### 变更
 
+- 端口 owner 解析改为当前端口帧直接核验：每轮查询 owner PID 的创建时间，名称按 `PID + CreateTime` 使用 1024 项有界 LRU 缓存，只有新 PID 或 PID 复用时读取完整映像路径；查询失败会清除旧身份，网络日志每 10 秒记录 owner 数量、创建时间查询、路径查询、缓存命中和总耗时。
+- 新增端口 TCP4/TCP6/UDP4/UDP6 合成布局测试、截断表拒绝测试和磁盘读写字段合成偏移测试，生产解析器与测试共用同一字段读取路径。
+- `MainSection` 增加 `Performance`，性能页切换现在由统一顶层导航状态驱动，性能页不会再把 VM 状态伪装成 `Processes`。
+- `MainWindow.xaml.cs` 拆为窗口外壳、导航、进程操作和列表交互四个 partial 文件，保持 XAML 事件名和字段不变。
+- 文件描述服务改为分阶段加载：无搜索时只预热最多 48 个候选，搜索词真正应用且非空时加载当前进程集合，后续快照只补充新进程；原有按 `ProcKey` 和路径的有界缓存继续生效。
+- `release.ps1` 同时生成自包含 ReadyToRun 包和 framework-dependent 包。后者不带 .NET 运行时、不启用 ReadyToRun，包内 README 明确要求匹配的 .NET 11 Windows Desktop Runtime；两个包都生成 SHA256，发布工作流同时上传两种包。
+
 - 测试与诊断代码拆分为独立控制台工程 `tests/TaskMgrLite.Tests`：自带断言 runner，保持零 NuGet 依赖，不进入发布包。
 - 发布 exe 移除 `--selftest` / `--diag-perf` / `--diag-round3` / `--diag-round4` 实现；保留同名参数检测，命中时提示迁移并以退出码 2 结束。
 - `build.ps1` / `check.ps1` / `release.ps1` 与 CI 改为构建并运行测试工程 exe，日志路径同步调整。

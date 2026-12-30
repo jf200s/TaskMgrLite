@@ -1,5 +1,5 @@
 #Requires -Version 5.1
-# Clean, self-contained ReadyToRun release package.
+# Build clean self-contained and framework-dependent release packages.
 # ASCII-only on purpose.
 param(
     [string]$Version,
@@ -10,16 +10,17 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$root  = Split-Path -Parent $PSScriptRoot
-$proj  = Join-Path $root 'src\TaskMgrLite\TaskMgrLite.csproj'
+$root = Split-Path -Parent $PSScriptRoot
+$proj = Join-Path $root 'src\TaskMgrLite\TaskMgrLite.csproj'
 $testsProj = Join-Path $root 'tests\TaskMgrLite.Tests\TaskMgrLite.Tests.csproj'
-$testsExe  = Join-Path $root 'tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Tests.exe'
-$dist  = Join-Path $root 'dist'
-$stage = Join-Path $dist 'TaskMgrLite-win-x64'
+$testsExe = Join-Path $root 'tests\TaskMgrLite.Tests\bin\Release\net11.0-windows\TaskMgrLite.Tests.exe'
+$dist = Join-Path $root 'dist'
+$selfStage = Join-Path $dist 'TaskMgrLite-win-x64'
+$frameworkStage = Join-Path $dist 'TaskMgrLite-win-x64-framework-dependent'
 $readme = Join-Path $root 'README.md'
 
 # Single source of truth for the version is <Version> in the csproj. The release
-# workflow passes the tag with the leading "v" stripped, so this check also
+# workflow passes the tag with the leading v stripped, so this check also
 # enforces tag == csproj, and it fails before any build work starts.
 $csproj = [xml](Get-Content -Path $proj -Raw)
 $versionNode = $csproj.SelectSingleNode('/Project/PropertyGroup/Version')
@@ -52,32 +53,51 @@ if (Test-Path (Join-Path $root '.git')) {
     Write-Host 'note: not a git work tree (source tarball?); clean-worktree gate skipped' -ForegroundColor Yellow
 }
 
-# An untested package must be impossible to mistake for a release: mark both the
-# zip name and VERSION.txt.
 $safeVersion = $Version -replace '[^0-9A-Za-z._-]', '-'
 $untestedSuffix = if ($SkipTests) { '-untested' } else { '' }
-$zip = Join-Path $dist ("TaskMgrLite-win-x64-{0}{1}.zip" -f $safeVersion, $untestedSuffix)
+$selfZip = Join-Path $dist ("TaskMgrLite-win-x64-{0}{1}.zip" -f $safeVersion, $untestedSuffix)
+$frameworkZip = Join-Path $dist ("TaskMgrLite-win-x64-framework-dependent-{0}{1}.zip" -f $safeVersion, $untestedSuffix)
 
 if (-not (Test-Path $readme)) { throw "missing README.md: $readme" }
 
 Write-Host '== clean staging ==' -ForegroundColor Cyan
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-if (Test-Path $zip) { Remove-Item $zip -Force }
-New-Item -ItemType Directory -Force -Path $stage | Out-Null
+foreach ($path in @($selfStage, $frameworkStage)) {
+    if (Test-Path $path) { Remove-Item $path -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $path | Out-Null
+}
+foreach ($path in @($selfZip, "$selfZip.sha256", $frameworkZip, "$frameworkZip.sha256")) {
+    if (Test-Path $path) { Remove-Item $path -Force }
+}
 
-Write-Host "`n== publish (win-x64, self-contained, R2R) ==" -ForegroundColor Cyan
-dotnet publish $proj -c Release -r win-x64 --self-contained true `
-    -p:PublishReadyToRun=true `
-    -p:PublishSingleFile=false `
-    -p:PublishTrimmed=false `
-    -p:DebugType=None `
-    -p:DebugSymbols=false `
-    -p:GenerateDocumentationFile=false `
-    -o $stage -v minimal
-if ($LASTEXITCODE -ne 0) { throw 'publish failed' }
+function Invoke-Publish(
+    [string]$Stage,
+    [string]$Label,
+    [bool]$SelfContained,
+    [bool]$ReadyToRun
+) {
+    $selfContainedValue = if ($SelfContained) { 'true' } else { 'false' }
+    $readyToRunValue = if ($ReadyToRun) { 'true' } else { 'false' }
 
-$exe = Join-Path $stage 'TaskMgrLite.exe'
-if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
+    Write-Host "`n== publish ($Label) ==" -ForegroundColor Cyan
+    dotnet publish $proj -c Release -r win-x64 --self-contained $selfContainedValue `
+        "-p:PublishReadyToRun=$readyToRunValue" `
+        -p:PublishSingleFile=false `
+        -p:PublishTrimmed=false `
+        -p:DebugType=None `
+        -p:DebugSymbols=false `
+        -p:GenerateDocumentationFile=false `
+        -o $Stage -v minimal
+    if ($LASTEXITCODE -ne 0) { throw "$Label publish failed" }
+}
+
+Invoke-Publish $selfStage 'win-x64, self-contained, ReadyToRun' $true $true
+Invoke-Publish $frameworkStage 'win-x64, framework-dependent' $false $false
+
+$selfExe = Join-Path $selfStage 'TaskMgrLite.exe'
+$frameworkExe = Join-Path $frameworkStage 'TaskMgrLite.exe'
+foreach ($exe in @($selfExe, $frameworkExe)) {
+    if (-not (Test-Path $exe)) { throw "missing exe: $exe" }
+}
 
 if (-not $SkipTests) {
     Write-Host "`n== build tests ==" -ForegroundColor Cyan
@@ -97,7 +117,7 @@ if (-not $SkipTests) {
         if ($p.ExitCode -ne 0) { throw "$diag failed" }
     }
 } else {
-    Write-Host "`n!! -SkipTests: selftest/diag/UI skipped; zip gets a -untested suffix, not a release candidate !!" -ForegroundColor Yellow
+    Write-Host "`n!! -SkipTests: selftest/diag/UI skipped; zips get a -untested suffix, not release candidates !!" -ForegroundColor Yellow
 }
 
 if ($Ui) {
@@ -106,80 +126,109 @@ if ($Ui) {
     Write-Host "`n== ui: tree/flat selection ==" -ForegroundColor Cyan
     $selectionTest = Join-Path $PSScriptRoot 'test-tree-flat-selection.ps1'
     if (-not (Test-Path $selectionTest)) { throw "missing UI test: $selectionTest" }
-    & $selectionTest -Exe $exe
+    & $selectionTest -Exe $selfExe
     if ($LASTEXITCODE -ne 0) { throw 'tree/flat selection UI test failed' }
 
     Write-Host "`n== ui: context menu ==" -ForegroundColor Cyan
     $menuTest = Join-Path $PSScriptRoot 'test-context-menu.ps1'
     if (-not (Test-Path $menuTest)) { throw "missing UI test: $menuTest" }
-    & $menuTest -Exe $exe
+    & $menuTest -Exe $selfExe
     if ($LASTEXITCODE -ne 0) { throw 'context menu UI test failed' }
 
     Write-Host "`n== ui: network view ==" -ForegroundColor Cyan
     $networkTest = Join-Path $PSScriptRoot 'test-network-view.ps1'
     if (-not (Test-Path $networkTest)) { throw "missing UI test: $networkTest" }
-    & $networkTest -Exe $exe
+    & $networkTest -Exe $selfExe
     if ($LASTEXITCODE -ne 0) { throw 'network view UI test failed' }
 
     foreach ($searchDiag in @('--diag-search', '--diag-search-restore', '--diag-search-empty')) {
         Write-Host "`n== $searchDiag ==" -ForegroundColor Cyan
-        $p = Start-Process -FilePath $exe -ArgumentList $searchDiag -Wait -PassThru
+        $p = Start-Process -FilePath $selfExe -ArgumentList $searchDiag -Wait -PassThru
         Write-Host "$searchDiag exit=$($p.ExitCode)"
         if ($p.ExitCode -ne 0) { throw "$searchDiag failed" }
     }
 }
 
-Write-Host "`n== strip build artifacts ==" -ForegroundColor Cyan
-# Defensive cleanup: the release package must not contain logs or symbols.
-Get-ChildItem -Path $stage -Recurse -File -Force -Include *.pdb,*.xml,*.log,*.iobj,*.ipdb,*.lib,*.exp |
-    Remove-Item -Force
-$logs = Join-Path $stage 'logs'
-if (Test-Path $logs) { Remove-Item $logs -Recurse -Force }
+function Finalize-Package(
+    [string]$Stage,
+    [string]$Zip,
+    [string]$PackageLabel,
+    [bool]$IncludeRuntimeNotices
+) {
+    Write-Host "`n== finalize $PackageLabel ==" -ForegroundColor Cyan
 
-$versionText = "TaskMgrLite {0}" -f $Version
-if ($SkipTests) { $versionText += ' (untested build: tests and diagnostics were skipped)' }
-$versionText |
-    Set-Content -Path (Join-Path $stage 'VERSION.txt') -Encoding ASCII
+    # Defensive cleanup: release packages must not contain logs or symbols.
+    Get-ChildItem -Path $Stage -Recurse -File -Force -Include *.pdb,*.xml,*.log,*.iobj,*.ipdb,*.lib,*.exp |
+        Remove-Item -Force
+    $logs = Join-Path $Stage 'logs'
+    if (Test-Path $logs) { Remove-Item $logs -Recurse -Force }
 
-Write-Host "`n== add docs ==" -ForegroundColor Cyan
-Copy-Item $readme (Join-Path $stage 'README.md') -Force
-Copy-Item (Join-Path $root 'LICENSE') (Join-Path $stage 'LICENSE') -Force
-$docs = Join-Path $root 'docs'
-if (Test-Path $docs) {
-    $publicDocs = Join-Path $stage 'docs'
-    New-Item -ItemType Directory -Force -Path $publicDocs | Out-Null
-    Copy-Item (Join-Path $docs '*.png') $publicDocs -Force
+    $versionText = "TaskMgrLite {0}`r`nPackage: {1}" -f $Version, $PackageLabel
+    if ($SkipTests) { $versionText += "`r`nUntested build: tests and diagnostics were skipped" }
+    $versionText | Set-Content -Path (Join-Path $Stage 'VERSION.txt') -Encoding ASCII
+
+    $packageReadme = Join-Path $Stage 'README.md'
+    Copy-Item $readme $packageReadme -Force
+    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $Stage 'LICENSE') -Force
+
+    if (-not $IncludeRuntimeNotices) {
+        $readmeText = Get-Content $packageReadme -Raw
+        $readmeText = [regex]::Replace(
+            $readmeText,
+            '(?ms)\r?\n自包含发布包内含 \.NET 运行时，其许可条款与第三方声明随包附带，见解压目录下的\r?\n`LICENSE\.txt`（Microsoft \.NET Library 许可）和 `ThirdPartyNotices\.txt`。\r?\n?',
+            "`r`n")
+        $readmeText | Set-Content -Path $packageReadme -Encoding utf8NoBOM
+        @"
+
+Framework-dependent package requirement
+Install the matching .NET 11 Windows Desktop Runtime for win-x64 before running TaskMgrLite.exe.
+This package does not include the .NET runtime.
+"@ | Add-Content -Path $packageReadme -Encoding utf8NoBOM
+    }
+
+    $docs = Join-Path $root 'docs'
+    if (Test-Path $docs) {
+        $publicDocs = Join-Path $Stage 'docs'
+        New-Item -ItemType Directory -Force -Path $publicDocs | Out-Null
+        Copy-Item (Join-Path $docs '*.png') $publicDocs -Force
+    }
+
+    if ($IncludeRuntimeNotices) {
+        Write-Host '== add dotnet notices ==' -ForegroundColor Cyan
+        $dotnetRoot = Split-Path -Parent (Get-Command dotnet).Source
+        foreach ($name in @('LICENSE.txt', 'ThirdPartyNotices.txt')) {
+            $src = Join-Path $dotnetRoot $name
+            if (-not (Test-Path $src)) { throw "missing runtime notice: $src" }
+            Copy-Item $src (Join-Path $Stage $name) -Force
+        }
+    }
+
+    Write-Host "== zip $PackageLabel ==" -ForegroundColor Cyan
+    Compress-Archive -Path (Join-Path $Stage '*') -DestinationPath $Zip -CompressionLevel Optimal -Force
+    $hash = (Get-FileHash $Zip -Algorithm SHA256).Hash
+    "$hash  $([System.IO.Path]::GetFileName($Zip))" |
+        Set-Content -Path "$Zip.sha256" -Encoding ASCII
+
+    $files = Get-ChildItem $Stage -Recurse -File
+    $sizeMb = ($files | Measure-Object Length -Sum).Sum / 1MB
+    Write-Host ("zip MB : {0:N1}" -f ((Get-Item $Zip).Length / 1MB))
+    Write-Host ("files  : {0} ({1:N1} MB unpacked)" -f $files.Count, $sizeMb)
+    Write-Host "sha256 : $hash"
+
+    [pscustomobject]@{
+        Zip = $Zip
+        Sha = "$Zip.sha256"
+        Hash = $hash
+        FileCount = $files.Count
+        UnpackedMb = $sizeMb
+    }
 }
 
-# The self-contained package carries the .NET runtime, so ship its license and
-# third-party notices alongside.
-Write-Host "`n== add dotnet notices ==" -ForegroundColor Cyan
-$dotnetRoot = Split-Path -Parent (Get-Command dotnet).Source
-foreach ($name in @('LICENSE.txt', 'ThirdPartyNotices.txt')) {
-    $src = Join-Path $dotnetRoot $name
-    if (-not (Test-Path $src)) { throw "missing runtime notice: $src" }
-    Copy-Item $src (Join-Path $stage $name) -Force
-    Write-Host "  $name"
-}
-
-Write-Host "`n== zip ==" -ForegroundColor Cyan
-Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -CompressionLevel Optimal -Force
-$hash = Get-FileHash $zip -Algorithm SHA256
-$hashFile = "$zip.sha256"
-"$($hash.Hash)  $([System.IO.Path]::GetFileName($zip))" |
-    Set-Content -Path $hashFile -Encoding ASCII
-
-$files = Get-ChildItem $stage -Recurse -File
-$sizeMb = ($files | Measure-Object Length -Sum).Sum / 1MB
+$selfResult = Finalize-Package $selfStage $selfZip 'self-contained ReadyToRun' $true
+$frameworkResult = Finalize-Package $frameworkStage $frameworkZip 'framework-dependent' $false
 
 Write-Host "`n== done ==" -ForegroundColor Green
 Write-Host "version: $Version"
-Write-Host "folder : $stage"
-Write-Host "exe    : $exe"
-Write-Host "zip    : $zip"
-Write-Host ("zip MB : {0:N1}" -f ((Get-Item $zip).Length / 1MB))
-Write-Host ("files  : {0} ({1:N1} MB unpacked)" -f $files.Count, $sizeMb)
-Write-Host "sha256 : $($hash.Hash)"
-Write-Host "pdb/xml/log files in package:"
-Get-ChildItem $stage -Recurse -File -Force -Include *.pdb,*.xml,*.log |
-    Select-Object -ExpandProperty FullName
+Write-Host "self-contained zip: $($selfResult.Zip)"
+Write-Host "framework-dependent zip: $($frameworkResult.Zip)"
+Write-Host 'startup measurement: scripts\measure-startup.ps1 -Exe <package>\TaskMgrLite.exe'

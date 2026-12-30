@@ -9,6 +9,12 @@
 - 兄弟节点稳定顺序：2026-12-05 已完成（默认按名称、PID 稳定排序，树形与平铺共用 `SortState`，见 CHANGELOG）。
 - 5000+ 进程/端口下 `VisibleListSync` 性能基准：2026-12-06 已验证，无需重构（见下方“已验证项”）。
 - 键盘导航（Home/End、PageUp/PageDown、首字母 type-ahead）：2026-12-06 已完成，见 CHANGELOG。UIA 语义：2026-12-06 标记 Won't Fix，见下方“已关闭”。
+- 端口 owner 当前帧身份解析：2026-12-29 已完成。每轮验证创建时间，名称按 `PID + CreateTime` 有界缓存，仅新 PID 或 PID 复用时读路径，并记录查询耗时。
+- 端口与磁盘原生结构合成测试：2026-12-29 已完成，覆盖 TCP4/TCP6/UDP4/UDP6、截断表和磁盘读写字段偏移。
+- 性能页统一顶层导航状态：2026-12-29 已完成，`MainSection` 现在包含 `Performance`。
+- 发布矩阵：2026-12-29 已完成，发布脚本同时生成自包含 R2R 与 framework-dependent 包，并为两者生成 SHA256。
+- 文件描述加载：2026-12-29 已完成，无搜索时只做 48 项有限预热，搜索生效后再加载当前进程集合。
+- `MainWindow.xaml.cs` 职责拆分：2026-12-29 已完成，导航、进程操作和列表交互分别位于 partial 文件。
 
 ## 总览
 
@@ -62,12 +68,12 @@ allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
 | 专用工作集 61→70.8MB 漂移 | `docs/design/design-refactor.md` 已知剩余 | 125 秒内仍低于 80MB，需要更长时间观察是否收敛 |
 | 800ms 启动目标未达成 | `docs/design/design-refactor.md` / README | 0.1.03 交流供电热启动中位 844.5ms（典型 800.5ms），不为几十毫秒做未经验证的裁剪 |
 | 强杀时可能丢日志尾部 | `docs/design/design-refactor.md` 已知剩余 | 正常关闭和致命异常会 `Flush` |
-| 发布包 137MB、无安装器、未签名 | README | 自包含运行时换冷启动；首次运行可能触发 SmartScreen |
+| 自包含发布包约 138.1MB、无安装器、未签名 | README | 本轮自包含包为 138.1MB 解压、62.0MB zip，同时提供约 0.8MB 解压的 framework-dependent 包；首次运行可能触发 SmartScreen |
 | PPL/系统进程即使提权也可能读不到、杀不掉 | README / `docs/design/archive/design-round4.md` | 属系统保护，不承诺绕过 |
 | Mica 90% 暗色罩层偏弱 | `docs/design/archive/design-round4.md` §8 | 调低 alpha 需重新做文字对比度验收 |
 | UIA 附加抬高辅助功能内存 | `docs/design/archive/design-round4.md` §8 | 63.6MB 上限仍低于 80MB，做键盘/UIA 时复测 |
 | 右键菜单 UI 测试会移动鼠标、覆盖剪贴板 | `docs/design/archive/design-round4.md` §8 | 测试脚本会恢复，但运行期间不要操作桌面 |
-| 端口表 owner 身份仍有残余错位窗口 | `docs/design/design-network-view.md`；2026-12-06 已缓解（`PortOwnerIdentity.Resolve`，见 CHANGELOG） | 已核验创建时间后才采用名字，大幅缩小了错位窗口；但核验依赖的是上一次 1Hz 进程快照缓存的创建时间，端口帧（2Hz）与进程快照之间仍有最多约 1 秒的时间差——若 PID 在这个窗口内被复用且新进程恰好通过了创建时间比对（理论上极小概率，两次创建时间精确相等），仍可能显示错的名字；查询失败或创建时间不一致时退回 Unknown，不会显示旧名字。重复 UDP 四元组仍会被合并。 |
+| 端口表 owner 身份解析 | `docs/ARCHITECTURE.md` §9；2026-12-29 已完成 | 当前端口帧每轮查询创建时间，名称按 `PID + CreateTime` 有界缓存；新 PID 或 PID 复用时才读取路径，查询失败移除旧值并显示 Unknown。重复 UDP 四元组仍会被合并。 |
 | 端口视图 2Hz 长时间（10 分钟级）运行未单独验证 | `docs/design/design-network-view.md` | 352–450 端口已验虚拟化；5000 端口下的 `VisibleListSync.Apply` 性能已随 2026-12-06 基准一并验证（同一方法），10 分钟长跑仍未做 |
 
 ### 树杀只覆盖点击时快照——设计决策（已定，未实现）

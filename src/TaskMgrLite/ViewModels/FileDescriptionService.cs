@@ -14,6 +14,7 @@ public sealed class FileDescriptionService : IDisposable
     private const int KeyCacheCapacity = 2048;
     private const int PathCacheCapacity = 512;
     private const int QueueCapacity = 1024;
+    private const int WarmupCount = 48;
     private const long ErrorLogIntervalMs = 5_000;
 
     private readonly Dispatcher _dispatcher;
@@ -33,6 +34,7 @@ public sealed class FileDescriptionService : IDisposable
 
     private readonly Thread _worker;
     private volatile bool _disposed;
+    private bool _warmupQueued;
     private long _lastErrorLogMs;
 
     public FileDescriptionService(
@@ -53,19 +55,41 @@ public sealed class FileDescriptionService : IDisposable
         _worker.Start();
     }
 
-    /// <summary>快照应用到 UI 线程时投递本轮存活 key；已缓存或已在队列中的自动去重，空闲预加载。</summary>
-    public void EnqueueFromSnapshot(ProcessSample[] buffer, int count)
+    /// <summary>
+    /// 无搜索时只做一次有限预热。搜索已经生效时覆盖本轮全部进程，保证新进程也能参与
+    /// 文件描述匹配。缓存和 pending 集合负责去重。
+    /// </summary>
+    public void EnqueueFromSnapshot(ProcessSample[] buffer, int count, bool searchActive)
+    {
+        if (_disposed) return;
+
+        int limit = count;
+        if (!searchActive)
+        {
+            if (_warmupQueued) return;
+            _warmupQueued = true;
+            limit = Math.Min(count, WarmupCount);
+        }
+
+        for (int i = 0; i < limit; i++)
+            Enqueue(new ProcKey(buffer[i].Pid, buffer[i].CreateTime));
+    }
+
+    /// <summary>搜索词真正应用后，把当前进程集合加入队列，之后由快照补充新进程。</summary>
+    public void EnqueueFromNodes(NodeRef[] nodes, int count)
     {
         if (_disposed) return;
 
         for (int i = 0; i < count; i++)
-        {
-            var key = new ProcKey(buffer[i].Pid, buffer[i].CreateTime);
-            if (key.Pid == 0 || _cache.TryGet(key, out _)) continue;
+            Enqueue(nodes[i].Key);
+    }
 
-            if (_pending.Add(key) && !_queue.TryAdd(key))
-                _pending.Remove(key);
-        }
+    private void Enqueue(ProcKey key)
+    {
+        if (key.Pid == 0 || _cache.TryGet(key, out _)) return;
+
+        if (_pending.Add(key) && !_queue.TryAdd(key))
+            _pending.Remove(key);
     }
 
     /// <summary>UI 线程读取已解析的文件描述；未加载或无描述返回 null。非搜索列绑定属性，不写进行对象。</summary>

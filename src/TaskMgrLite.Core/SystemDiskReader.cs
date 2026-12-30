@@ -82,14 +82,17 @@ internal sealed class SystemDiskReader : IDisposable
             BufferSize,
             out int returnLength);
 
-        if (status != MetricsNative.StatusSuccess || !HasSufficientLength(returnLength))
+        if (status != MetricsNative.StatusSuccess)
         {
             LogValidationFailure(status, returnLength, outOfRange: false);
             return false;
         }
 
-        long readRaw = Marshal.ReadInt64(_buffer, ReadOffset);
-        long writeRaw = Marshal.ReadInt64(_buffer, WriteOffset);
+        if (!TryReadCounters(_buffer, returnLength, out long readRaw, out long writeRaw))
+        {
+            LogValidationFailure(status, returnLength, outOfRange: false);
+            return false;
+        }
 
         ulong read = readRaw > 0 ? (ulong)readRaw : 0;
         ulong write = writeRaw > 0 ? (ulong)writeRaw : 0;
@@ -130,6 +133,27 @@ internal sealed class SystemDiskReader : IDisposable
         _lastTimestamp = timestamp;
         _hasBaseline = true;
         return valid;
+    }
+
+    /// <summary>
+    /// 读取两个累计计数器的原生偏移。生产采样和合成偏移自检共用这一入口，
+    /// 这样字段偏移变化不会只被真机运行路径间接覆盖。
+    /// </summary>
+    internal static bool TryReadCounters(
+        IntPtr buffer,
+        int returnLength,
+        out long read,
+        out long write)
+    {
+        read = 0;
+        write = 0;
+
+        if (buffer == IntPtr.Zero || !HasSufficientLength(returnLength))
+            return false;
+
+        read = Marshal.ReadInt64(buffer, ReadOffset);
+        write = Marshal.ReadInt64(buffer, WriteOffset);
+        return true;
     }
 
     private void LogValidationFailure(uint status, int returnLength, bool outOfRange)

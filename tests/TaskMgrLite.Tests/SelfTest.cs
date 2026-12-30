@@ -60,8 +60,13 @@ public static partial class SelfTest
         Check("port owner identity rejects reused pid", PortOwnerIdentityRejectsReusedPid);
         Check("port owner identity excludes system pids", PortOwnerIdentityExcludesSystemPids);
         Check("port owner identity queries each distinct pid once", PortOwnerIdentityQueriesEachDistinctPidOnce);
+        Check("port owner identity resolves current identity", PortOwnerIdentityResolvesCurrentIdentity);
+        Check("port owner identity cache reuses stable identity", PortOwnerIdentityCacheReusesStableIdentity);
+        Check("port owner identity cache refreshes on pid reuse", PortOwnerIdentityCacheRefreshesOnReuse);
+        Check("port owner identity cache drops exited identity", PortOwnerIdentityCacheDropsExitedIdentity);
         Check("port known processes map captures identity", PortKnownProcessesMapUsesCreateTimeAndName);
         Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
+        Check("main section state tracks performance", MainSectionStateTracksPerformance);
         Check("sort next flips same key", SortNextFlipsSameKey);
         Check("sort next resets on new key", SortNextResetsOnNewKey);
         Check("sort state only reaches the flat view", SortStateModeGate);
@@ -73,6 +78,8 @@ public static partial class SelfTest
         Check("network port diff inserts and removes", NetworkPortDiffInsertRemove);
         Check("network port diff moves reordered rows", NetworkPortDiffReorder);
         Check("network port sorts by numeric port", PortSortUsesNumericPort);
+        Check("port reader parses synthetic rows", PortReaderParsesSyntheticRows);
+        Check("port reader rejects synthetic truncation", PortReaderRejectsSyntheticTruncation);
         Check("ok cache never expires", OkCacheNeverExpires);
         Check("negative cache expires at 30s", NegativeCacheExpiresAt30s);
         Check("error cache expires at 30s", ErrorCacheExpiresAt30s);
@@ -157,6 +164,7 @@ public static partial class SelfTest
         Check("status text counts and sort suffix", StatusTextCountsAndSort);
         Check("disk reader rejects short return length", DiskReaderRejectsShortReturnLength);
         Check("disk reader rejects implausible rate", DiskReaderRejectsImplausibleRate);
+        Check("disk reader reads synthetic counter offsets", DiskReaderReadsSyntheticCounterOffsets);
         Check("page index clamps at boundaries", PageIndexClampsAtBoundaries);
         Check("page index moves by page size", PageIndexMovesByPageSize);
         Check("compute page size has sane fallback", ComputePageSizeHasSaneFallback);
