@@ -57,6 +57,8 @@
 - `MainWindow.xaml.cs` 拆为窗口外壳、导航、进程操作和列表交互四个 partial 文件，保持 XAML 事件名和字段不变。
 - 文件描述服务改为分阶段加载：无搜索时只预热最多 48 个候选，搜索词真正应用且非空时加载当前进程集合，后续快照只补充新进程；原有按 `ProcKey` 和路径的有界缓存继续生效。
 - `release.ps1` 同时生成自包含 ReadyToRun 包和 framework-dependent 包。后者不带 .NET 运行时、不启用 ReadyToRun，包内 README 明确要求匹配的 .NET 11 Windows Desktop Runtime；两个包都生成 SHA256，发布工作流同时上传两种包。
+- 新增“设置”对话框（左侧导航底部按钮）与 `AppSettings`/`AppSettingsStore`：进程采集、网络端口轮询、性能采集三条管线可分别自定义间隔（200–10000ms），保存后立即生效并持久化到 `%LOCALAPPDATA%\TaskMgrLite\settings.json`，启动时读回；`ProcessCollector`/`MetricsSession` 用唤醒事件即时对齐新节拍，`NetworkViewModel.SetInterval` 重启单飞循环但保留已加载行与搜索状态，性能页折线窗口文案随间隔更新。`MainViewModel` 新增 `MainViewModel.Settings.cs` partial，基线由 716 修正为 713。
+- 性能 VM 所有权收归 `MainViewModel`：新增 `MainViewModel.Sections.cs` partial，`_performance`/`PerformanceVM` 与 `ShowProcesses`/`ShowNetwork`/`ShowPerformance`/`NotifySectionChanged` 都放回 VM，切分区时由 VM 自己的命令激活/停用，`ApplySettings` 直接调 `PerformanceVM.SetInterval` 并删掉 `SettingsChanged` 事件与窗口侧订阅；`MainWindow` 不再持有 `PerformanceViewModel`，只在首次进入性能页时注入 `PerformanceViewControl.DataContext` 并保留 `Visibility` 切换。`MainViewModel.cs` 从 713 降到 667 行，基线同步下调。
 
 - 测试与诊断代码拆分为独立控制台工程 `tests/TaskMgrLite.Tests`：自带断言 runner，保持零 NuGet 依赖，不进入发布包。
 - 发布 exe 移除 `--selftest` / `--diag-perf` / `--diag-round3` / `--diag-round4` 实现；保留同名参数检测，命中时提示迁移并以退出码 2 结束。
@@ -68,6 +70,8 @@
 
 ### 修复
 
+- 网络端口页快速切走再切回时，旧会话尚未结束的在途轮询（`Task.Run` 已开始则不响应取消）会与新会话并发调用 `PortOwnerIdentityCache.Resolve`，而内部 `LruCache` 不加锁；入口加私有锁串行化。
+- `release.ps1` 在 Windows PowerShell 5.1 下跑到 framework-dependent 包的 finalize 阶段直接失败：`utf8NoBOM` 是 pwsh 7 专属编码值，且 README 提示正则含中文字面量，在 5.1 按 ANSI 读取无 BOM 脚本时变成乱码。改为 ASCII 锚点正则与 `[IO.File]`/`UTF8Encoding($false)` 写出，脚本恢复 ASCII-only。
 - 树形展开按钮点击无法折叠/展开：`ToggleExpanded` 把当前已展开状态多取反了一次，传给 `SetExpanded` 的目标状态恒等于原状态；键盘 Left/Right 直接调用 `SetExpanded` 所以不受影响。已修正并补 ViewModel 层回归自检与负对照变异。
 - 枚举失败或 SPI 结构解析异常时不再向 `SnapshotSlot` 发布空快照顶掉最后一份好数据，改由 `SampleFailed` 通知状态栏显示失败码、列表保留上一帧；CPU 基线时间只在成功帧推进，避免恢复后首帧 CPU 偏低。
 - `ProcessEnumerator` 把内核实际写入的 `returnLength` 传给解析器并校验其落在容量内；`TryParseInto` 要求 `nextOffset == 0` 正常收尾，拒绝奇数 `ImageName.Length`、非 8 字节对齐或越过 `returnLength` 的偏移/指针（不再静默返回半截结果）；`CommandLineReader` 同样拒绝奇数 `UNICODE_STRING.Length`。
@@ -76,10 +80,15 @@
 - 网络端口页的本地/远程地址列改用 `LocalPort` / `RemotePort` 数值属性排序，不再按端点字符串把 `"10000"` 排在 `"80"` 前。
 - 进程搜索支持文件描述：平铺与树形统一匹配映像名、文件描述和 PID（如搜 `UU` 可命中描述为“网易UU远程”的 `GameViewer.exe`）；新增独立 `FileDescriptionService` 后台预加载与按路径去重缓存，`ProcessFilter` 的 PID 子串判断改为栈上格式化保持展平零分配。
 - 文件描述读取在 `OpenProcess` 返回 `AccessDenied` 时新增极小提权回退：仅当当前进程已持有提升的管理员令牌时开启一次 `SeDebugPrivilege` 并重试一次 `OpenProcess`（成功或失败都不再重复开启）；非管理员、非 `AccessDenied` 及其他所有读取/结束进程流程完全不变。
+- `PortOwnerIdentityCache.Resolve` 并发回归修复：缓存内部 `LruCache` 不加锁，网络页快速切走再切回时旧会话在途轮询可能与新会话同时改写缓存；入口加私有锁串行化，`Count` 读取同步加锁。
+- `release.ps1` PowerShell 5.1 回归修复：framework-dependent 分支不再使用仅 pwsh 7 支持的 `-Encoding utf8NoBOM` 和含中文字面量的正则，改为 `[System.IO.File]::ReadAllText`/`WriteAllText` 配 `UTF8Encoding($false)`，正则只匹配 ASCII 锚点；脚本恢复纯 ASCII，Windows PowerShell 5.1 与 pwsh 7 均可解析并正确生成包内 README。
+- 文档一致性：`docs/ARCHITECTURE.md` 的分层守卫说明改为与实际一致（扫描 `TaskMgrLite.Core.dll` 全部类型，不再是“只扫描测试程序集”）；README 双包基线说明不再把三组不同轮次数据写成“上面两组”，标题去掉误导性的“更新于 2026-12-30”，并补自定义轮询与并发缓存的说明。
 
 ### 测试
 
 - 新增自检负对照脚本 `scripts/test-negative-control.ps1`（可选 `-Filter`）：临时向生产代码注入确定性 bug 并重新 `dotnet build`，确认 `--selftest` 命中预期 `[test] FAIL` 用例后按原始字节恢复并校验 SHA256；默认日志写 `%TEMP%`，不接进快速 `check.ps1`。
+- 端口 owner 缓存的并发回归与自定义轮询自检：`PortOwnerIdentityCache.Resolve` 加私有锁，覆盖快速切走/切回网络页时旧会话在途轮询与新会话并发 `Resolve` 的场景（`port owner cache handles concurrent resolve`）；`AppSettings` 归一/校验/解析/持久化、频率文案格式、`ApplySettings` 下发到 VM、`ProcessCollector`/`MetricsSession`/`PerformanceViewModel` 间隔钳制与折线窗口文案各有独立用例；性能 VM 所有权收归 `MainViewModel` 后新增 `performance vm owned by main viewmodel` 用例。
+- 新增 UIA 回归脚本 `scripts/test-performance-settings.ps1` 并接入 `check.ps1 -Ui` 与 `release.ps1 -Ui`：自动跑进程→性能→网络→进程三页切换（含懒创建性能 VM、走到端口页后性能页从树里消失）、打开设置对话框校验默认值/拒绝非法输入/自定义间隔即时生效（2.5Hz 进程、2.86Hz 网络、2Hz 性能且折线窗口变 30 秒）、设置持久化与恢复默认、关闭窗口后干净退出且退出码为 0；脚本启动前备份并移走用户 `settings.json`，`finally` 原样恢复。为可自动化补齐了 `PerformanceStatus`、`PerformanceWindowLabel`、`ModeText`、`SettingsSaveButton`、`SettingsCancelButton`、`SettingsResetButton` 的 `AutomationId`。
 
 ## [0.1.05] - 2026-11-27
 
