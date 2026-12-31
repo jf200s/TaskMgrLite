@@ -2,8 +2,12 @@
 
 ## 现行
 
-- [design-network-view.md](design-network-view.md)：独立网络端口视图、2Hz 轮询、Diff 与 UI 接入。
-- [design-refactor.md](design-refactor.md)：Round 0–5 后的架构审查、数据诚实度与已知剩余。
+- 当前架构与行为以 [docs/ARCHITECTURE.md](../ARCHITECTURE.md)、源码和 [README.md](../../README.md) 为准。
+
+## 历史记录（已过时，不再代表当前实现）
+
+- [design-network-view.md](design-network-view.md)：独立网络端口视图、2Hz 轮询、Diff 与 UI 接入；文件头声明为 2026-11-25 历史记录，接口草案、名称反查与状态数字已过期。
+- [design-refactor.md](design-refactor.md)：Round 0–5 后的架构审查、数据诚实度与已知剩余；2026-11-26 历史记录，自检条数、性能数字与部分路径已过期。
 
 ## 历史归档
 

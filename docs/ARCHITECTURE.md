@@ -42,6 +42,7 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 | `src/TaskMgrLite.Core/Interop/` | P/Invoke 声明、结构体和偏移常量（`internal`） | `NativeMethods`、`PortNative`、`MetricsNative`、`DxCoreNative` |
 | `Diagnostics/` | 启动打点；搜索滚动的真实窗口回归。横切的一层：可以引用 `ViewModels`，反过来只有 `StartupProbe` 的静态打点被 `MainViewModel` 调用 | `StartupProbe`、`SearchScrollDiagnostics` |
 | `Themes/`、`Converters/` | 暗色样式与共享的 `SortHeaderTemplate`；排序箭头转换器 | `SortArrowConverter` |
+| `tests/TaskMgrLite.Tests/` | 自检与诊断（不进入发布包）：`SelfTest*.cs` 与 `PerfDiagnostics`、`Round3Diagnostics`、`Round4Diagnostics`、`ListSyncBenchmark` | 见 §12 与 `tests\TaskMgrLite.Tests\Program.cs` |
 
 | 层 | 领域 | 类型 |
 |---|---|---|
@@ -50,14 +51,14 @@ MainWindow（外壳：左侧导航、分区切换、右键菜单、Toast、DWM �
 | | 网络端口 | `NetworkViewModel`、`NetworkPortListSync`、`NetworkPortRowViewModel` |
 | | 性能 | `PerformanceViewModel` |
 | | 基础设施 | `ObservableObject`、`RelayCommand`、`BulkObservableCollection`、`FakeProcessData` |
-| `Core/` | 进程采集 | `ProcessCollector`、`ProcessEnumerator`、`ProcessSnapshot`、`SnapshotSlot`、`ProcKey` |
-| | 树与可见行 | `TreeVisibility`、`TreeFlattener`、`SiblingComparer`、`SiblingLayout`、`CollapseState`、`TreeSelection`、`VisibleListSync`、`SortState`、`NodeOrderValues`、`TreeOrderOptions`、`ProcessFilter`、`ProcessViewMode` |
-| | 懒加载读取 | `CommandLineReader`、`CommandLineCache`、`LruCache`、`ProcessDetailsReader`、`FileDescriptionReader`、`FileDescriptionCache` |
-| | 结束进程与提权 | `ProcessTerminator`、`ElevationHelper`、`ExplorerLauncher`、`UiState`、`UiStateStore` |
-| | 端口 | `PortReader`、`PortSnapshot`、`PortEntry`、`PortKey`、`PortQueryResult` |
+| `Core/` | 进程采集 | `ProcessCollector`、`ProcessEnumerator`、`ProcessSnapshot`、`SnapshotSlot`、`ProcKey`、`ProcessIdentity` |
+| | 树与可见行 | `TreeVisibility`、`TreeFlattener`、`SiblingComparer`、`SiblingLayout`、`CollapseState`、`TreeSelection`、`VisibleListSync`、`SortState`、`NodeOrderValues`、`TreeOrderOptions`、`ProcessFilter`、`ProcessViewMode`、`ListNavigation`、`TypeAheadMatcher` |
+| | 懒加载读取 | `CommandLineReader`、`CommandLineCache`、`LruCache`、`ProcessDetailsReader`、`FileDescriptionReader`、`FileDescriptionCache`、`SeDebugProcessOpener` |
+| | 结束进程与提权 | `ProcessTerminator`、`ExplorerLauncher`、`UiState`、`UiStateStore`（`ElevationHelper` 在应用工程 `Core/` 下，见上表） |
+| | 端口 | `PortReader`、`PortSnapshot`、`PortEntry`、`PortKey`、`PortQueryResult`、`PortOwnerIdentity`、`PortOwnerIdentityCache` |
 | | 设置 | `AppSettings`、`AppSettingsStore`、`PollingRate` |
-| | 性能 | `MetricsCollector`、`DxCoreGpuMonitor`、`SystemDiskReader`、`NetworkThroughputReader`、`MemorySpeedReader` |
-| | 日志、文案与自检 | `Log`、`ProcessStatusText`、`ProcessTime`、`ProcessStatsReporter`、`SelfMetrics`、`SelfTest*.cs`、`PerfDiagnostics`、`Round3Diagnostics`、`Round4Diagnostics` |
+| | 性能 | `MetricsCollector`、`MetricsSession`、`DxCoreGpuMonitor`、`SystemDiskReader`、`NetworkThroughputReader`、`MemorySpeedReader` |
+| | 日志、文案与状态 | `Log`、`ProcessStatusText`、`ProcessTime`、`ProcessStatsReporter`、`SelfMetrics` |
 
 `ProcessRowTable` 属于 `ViewModels/` 而不是 `Core/`：它持有行对象，而 `Core/` 不能引用 `ViewModels/`。树和可见行的纯计算因此全部放在 `Core/`，通过 `ProcKey`、`NodeRef` 和 `NodeOrderValues` 与行表交接。
 
@@ -82,14 +83,14 @@ Log.Initialize
 
 | 模式 | 窗口 | 退出码 |
 |---|---|---|
-| `--selftest`、`--diag-round3`、`--diag-round4`、`--diag-perf` | 不建 | 失败用例数；自检套件自身抛异常为 99 |
+| `--selftest`、`--diag-round3`、`--diag-round4`、`--diag-perf`、`--diag-bench` | 不建 | 失败用例数；自检套件自身抛异常为 99 |
 | `--diag-search`、`--diag-search-restore`、`--diag-search-empty` | 建，跑完即退 | 0 或 1 |
 | 默认、`--fake`、`--stats`、`--probe-exit` | 建 | 0 |
 
 - 启动耗时里的首帧由两半拼成：`StartupProbe.Attach` 订阅渲染回调，首个快照应用时 `MarkDataReady` 打点。去掉任何一半都能编译通过，但 `scripts/check.ps1` 的启动步骤会失败。
 - 进程首屏采用渐进呈现：窗口构造时暂存并移除六个次要列，只让名称列参与第一次真实列表布局；名称列首帧的 `CompositionTarget.Rendering` 之后再以 `Loaded` 优先级把原列对象补回（不再用 `ApplicationIdle` 排队，那里会被启动期的后台回调挤后几十毫秒）。PID、父 PID、CPU、内存、句柄和命令行六个后补列都使用 `DisplayMemberBinding`，只有名称列保留树形模板；后补文本沿用列表的隐式样式，父 PID 和句柄在文本 `Loaded` 时按绑定路径恢复原 `TextMuted` 配色，命令行在同一时机恢复左对齐、灰色、截断和整行 ToolTip，不为它们回退到完整单元格模板。`first-frame-ms` 表示真实名称列表可操作的首帧，`columns-frame` 表示七列完整显示后的首帧，两者分别记录，不能混用或只报较快的一项。
 - 首帧前 DWM 会用窗口重定向表面的填充色绘制尚未画过的内容，默认是白色——这是启动瞬间白色空壳的根因（主题、Mica、`CompositionTarget.BackgroundColor` 都无关）。`OnSourceInitialized` 用未文档化的 `SetWindowCompositionAttribute` + `WCA_REDIRECTIONBITMAP_FILL_COLOR`（0x23，Windows 11 24H2 起接受，旧系统返回 false 静默忽略）把它设成 `#141417`，与窗口背景一致。
-- **日志**（`Core/Log.cs`）没有级别，靠 `[boot]`、`[collector]`、`[enum]` 这类标签区分。写到 `%TEMP%\TaskMgrLite\run.log` 和 exe 目录下的 `logs\run.log`，指定模式下同时附加控制台。文件每次启动清空，退出或致命异常时才 Flush，进程被强杀会丢最后几行。
+- **日志**（`src/TaskMgrLite.Core/Log.cs`）没有级别，靠 `[boot]`、`[collector]`、`[enum]` 这类标签区分。写到 `%TEMP%\TaskMgrLite\run.log` 和 exe 目录下的 `logs\run.log`，指定模式下同时附加控制台。文件每次启动清空，退出或致命异常时才 Flush，进程被强杀会丢最后几行。
 
 ## 4. 外壳与分区切换
 
@@ -115,7 +116,7 @@ UI 线程
 - **节拍**：`Stopwatch` 按绝对时刻累加，采集耗时不累积漂移。等待切成最多 500ms 的片，以便及时响应停止、手动刷新和间隔修改（`SetInterval` 经 `_intervalChanged` 事件唤醒并立即按新节拍对齐；小于 500ms 的自定义间隔由 `Math.Min(nextDue - now, 500)` 保证不被切大）；落后超过两倍当前间隔就重新对齐，不补跑。
 - **解析**：缓冲从 1MiB 起，不够就翻倍，上限 64MiB，增长时先分配新的再释放旧的。稳态下几乎没有托管分配，只有新进程的进程名需要物化成 string 并缓存。畸形缓冲只允许停止或清零，不抛异常。
 - **快照**：`ProcessSnapshot` 持有的是池化数组，有效区间是 `[0, Count)`，只在未 `Release` 期间有效。**不可变靠的是所有权约定，不是数据结构。**
-- **所有权**（`Core/SnapshotSlot.cs`）：
+- **所有权**（`src/TaskMgrLite.Core/SnapshotSlot.cs`）：
   1. 快照在槽里时，任何人都不能直接 `Release()`，否则池会复用缓冲，槽里留下悬空引用。
   2. `Take()` 之后所有权归 UI，UI 必须释放，写在 `PullSnapshot` 的 `finally` 里。
   3. UI 不接管时只能走 `DiscardLatest()`，例如 `BeginInvoke` 失败。
@@ -189,7 +190,7 @@ Rows（BulkObservableCollection）→ ListCollectionView → ListView 虚拟化
 - **三重校验**：每个目标在 `TerminateProcess` 前打开句柄、用 `GetProcessTimes` 核对创建时间等于 `ProcKey.CreateTime`、确认进程尚未退出。`CreateTime` 为 0 时跳过时间比较，只按 PID 匹配，这是快照缺时间时的既定退化。PID 0、4 和自身在打开句柄之前就拒绝。
 - **计划只是候选列表。** 它基于点击时的快照，树杀不受折叠和搜索影响；真正结束前每个目标都重新核对身份，PID 已被复用的跳过。点击之后新出生的后代不在本轮计划内。
 - 树杀逐个执行，某一项失败不中断后面的。失败逐条报告原因，最多列 8 条。
-- **提权不是原地重试。** 结果里有 `AccessDenied` 时 Toast 出现“提权重启”：把 `UiState`（搜索词、视图模式、折叠集合、排序）写到 `%TEMP%\TaskMgrLite\` 下的临时文件，用 `runas` 拉起新实例并带上 `--restore-ui=`，新实例启动时读回并删除文件。用户在 UAC 取消视为正常。提权只影响下一次尝试，不会重放刚才的操作。`UiState` 不保存选中行和滚动位置。
+- **提权不是原地重试。** 结果里有 `AccessDenied` 且当前进程尚未提权时 Toast 出现“提权重启”：把 `UiState`（搜索词、视图模式、折叠集合、排序）写到 `%TEMP%\TaskMgrLite\` 下的临时文件，用 `runas` 拉起新实例并带上 `--restore-ui=`，新实例启动时读回并删除文件。当前进程已持有管理员令牌时（`ElevationHelper.IsCurrentProcessElevated`）不再显示该按钮，Toast 文案改为“已是管理员权限，可能是系统保护进程”——PPL/系统保护的拒绝访问与普通权限不足是同一个 Win32 错误码，重启不会改变结果，避免无效的重启循环。用户在 UAC 取消视为正常。提权只影响下一次尝试，不会重放刚才的操作。`UiState` 不保存选中行和滚动位置。
 - 提权的几个细节：新实例会继承当前的全部命令行参数，只替换 `--restore-ui=`，所以从 `--fake` 会话提权后仍是假数据。状态保存失败时只提权，不恢复。读回是尽力而为：版本、大小（64KB）、时限（5 分钟）、路径必须在 `%TEMP%\TaskMgrLite\` 下，任一不满足就静默回落默认状态，只在日志里留一行。
 
 ## 9. 网络端口视图（默认 2Hz，可在设置中调整）
@@ -259,40 +260,40 @@ UI 线程 DispatcherTimer（同间隔，Background 优先级）
 
 ## 12. 约束与守卫
 
-- **Core 类库不得引用 UI 类型**：`src/TaskMgrLite.Core/` 里不能出现 `System.Windows*`、`System.Xaml`、`TaskMgrLite.ViewModels`、`TaskMgrLite.Views`、`MainWindow`、`App`。`--selftest` 里的 `SelfTest.Architecture` 用反射检查 `typeof(ProcessCollector).Assembly`（即 `TaskMgrLite.Core.dll` 的全部类型，含 `TaskMgrLite.Interop` 命名空间）的基类、接口、字段、属性、事件、构造参数和方法签名（含泛型实参），测试程序集中的 `SelfTest*` 自身豁免。方法体里的局部变量不在检查范围内。守卫也不覆盖 `TaskMgrLite.Diagnostics`，而它引用了 UI 类型，所以 Core 不引用 `Diagnostics/` 目前只是人工约定。
+- **Core 类库不得引用 UI 类型**：`src/TaskMgrLite.Core/` 里不能出现 `System.Windows*`、`System.Xaml`、`TaskMgrLite.ViewModels`、`TaskMgrLite.Views`、`MainWindow`、`App`。`--selftest` 里的 `SelfTest.Architecture` 用反射检查 `typeof(ProcessCollector).Assembly`（即 `TaskMgrLite.Core.dll` 的全部类型，含 `TaskMgrLite.Interop` 命名空间）的基类、接口、字段、属性、事件、构造参数和方法签名（含泛型实参）；它只扫描 Core 类库本身，测试工程不在扫描范围内。方法体里的局部变量不在检查范围内。守卫也不覆盖 `TaskMgrLite.Diagnostics`，而它引用了 UI 类型，所以 Core 不引用 `Diagnostics/` 目前只是人工约定。
 - **纯逻辑放 `src/TaskMgrLite.Core/`，UI 只做绑定、Diff 和调度。** 新增的采集、缓存、数据转换应当能在不建窗口的情况下被 `--selftest` 覆盖。
-- **code-behind 只做事件接线是规范，现状有例外。** 这些强耦合逻辑仍在窗口层，但已经按职责拆到 `MainWindow.xaml.cs`、`MainWindow.Navigation.cs`、`MainWindow.ProcessActions.cs` 和 `MainWindow.ListInteraction.cs`，XAML handler 名和窗口字段保持同一 partial 类型。这些逻辑不在 VM 里，`--selftest` 覆盖不到。
+- **code-behind 只做事件接线是规范，现状有例外。** 这些强耦合逻辑仍在窗口层，但已经按职责拆到 `MainWindow.xaml.cs`、`MainWindow.Navigation.cs`、`MainWindow.ProcessActions.cs`、`MainWindow.ListInteraction.cs` 和 `MainWindow.StartupColumns.cs`，XAML handler 名和窗口字段保持同一 partial 类型。这些逻辑不在 VM 里，`--selftest` 覆盖不到。
 - **假数据模式不把虚构的 PID 交给任何原生接口。** `--fake` 下 `RowDetailsLoader` 短路，`KillAsync` 返回 `NotSupported`。性能页靠 `ShowUnavailable` 置一次性闩锁拦住激活，而且必须先于宿主容器变可见调用，否则视图的可见性回调会起一个真实采集器。唯一的例外是 `--stats --fake` 下为自身资源采样做的一次真实枚举。
 - **文件规模**由 `scripts/check-file-size.ps1` 强制，规则见 `CODE_STANDARDS.md`。`MainViewModel.cs` 在基线上顶格，任何净增行都会让 CI 失败，只能先抽出一块职责。
-- **CI**（`.github/workflows/ci.yml`）依次跑文件规模检查，构建 `TaskMgrLite.Core`、`TaskMgrLite` 和测试工程，再跑 `--selftest`、`--diag-perf`、`--diag-round3`、`--diag-round4`。UIA 回归不在 CI 里，只在本地 `scripts/check.ps1 -Ui` 和发布脚本里跑。
+- **CI**（`.github/workflows/ci.yml`）：每次 push/PR 的必过任务 `build-test` 依次跑文件规模检查，构建 `TaskMgrLite.Core`、`TaskMgrLite` 和测试工程，再跑 `--selftest`；`diagnostics` job 中的 `--diag-perf`、`--diag-round3`、`--diag-round4`、`--diag-bench` 依赖真实硬件与计时，只在 `workflow_dispatch` 且 `run_diagnostics=true` 时手动触发。UIA 回归不在 CI 里，只在本地 `scripts/check.ps1 -Ui` 和发布脚本里跑。
 - **自检用例**的唯一来源是 `tests\TaskMgrLite.Tests/SelfTest.cs` 的注册列表，按领域拆在 `SelfTest.*.cs`，文档不手写条数。性能采集的硬契约不在自检里，在 `--diag-perf` 的 `PerfDiagnostics`。
 
 ## 13. 常见改动落在哪里
 
 | 要做的事 | 改动路径 |
 |---|---|
-| 进程列表加一列 | `RawProcessEntry` 加字段 → `ProcessEnumerator.ParseInto` 解析 → `ProcessSample` 加字段 → `ProcessCollector.CollectOnce` 透传 → `ProcessRowViewModel` 加属性 → `ProcessRowTable.UpdateRows` 写入 → XAML 加列。要可排序，再在 `UpdateRows` 里填 `NodeOrderValues`，并改 `SiblingComparer` 和 `SortState` |
+| 进程列表加一列 | `RawProcessEntry` 加字段 → `ProcessEnumerator.TryParseInto` 解析 → `ProcessSample` 加字段 → `ProcessCollector.CollectOnce` 透传 → `ProcessRowViewModel` 加属性 → `ProcessRowTable.UpdateRows` 写入 → XAML 加列（现有次要列都走 `DisplayMemberBinding` + `OnProcessCellTextLoaded` 后处理；新增列若也想延迟到首帧后显示，要放进 `MainWindow.StartupColumns.cs` 的暂存/补回逻辑）。要可排序，再在 `UpdateRows` 里填 `NodeOrderValues`，并改 `SiblingComparer` 和 `SortState` |
 | 性能页加一个指标 | 新建 Reader（参考 `SystemDiskReader`）→ `MetricsSnapshot` 加字段和对应的 `Valid` → `MetricsCollector.Sample` 读取 → `PerformanceViewModel` 加历史数组和点集 → `PerformanceView.xaml` 加 `Polyline`。XAML 里的 `Polyline` 没有点集绑定，必须在 `PerformanceView.AttachPoints` 里挂上，否则折线是空白的。Reader 若是 `IDisposable`，要加进 `MetricsCollector.Dispose` |
 | 端口表加字段 | `PortNative` 只给行宽，字段偏移是 `PortReader` 读行代码里的字面量，两者必须一起改。`PortKey` 只放稳定的身份字段，状态类的字段不进 `PortKey`，否则每帧变成删除再插入 |
 | 加一个后台数据视图 | 照端口视图：`Views/` 加 `UserControl`，VM 提供 `Activate` / `Deactivate`，帧带回 UI 线程时丢弃过期帧，`MainWindow` 加导航项和宿主容器 |
 | 加纯逻辑 | 放 `src/TaskMgrLite.Core/`，在 `tests\TaskMgrLite.Tests` 对应领域的 `SelfTest.*.cs` 注册用例 |
-| 改采集、树或快照所有权 | 先看 §5、§6 的不变量。树和快照所有权有 `SelfTest.Tree*.cs`、`SelfTest.Snapshot.cs` 的用例；采集节拍、单飞和背压没有任何自检 |
+| 改采集、树或快照所有权 | 先看 §5、§6 的不变量。树和快照所有权有 `SelfTest.Tree*.cs`、`SelfTest.Snapshot.cs` 的用例；快照槽所有权、失败不覆盖好快照、枚举失败节流、采集线程 Dispose 与间隔钳制已有自检，但节拍/单飞/背压的完整分支仍未覆盖 |
 
 ## 14. 已知限制与演进方向
 
 前两条的原文见 [BACKLOG.md](../BACKLOG.md)，最后一条见 README 的“已知限制”，中间几条是本文补充的观察。
 
-- `VisibleListSync` 的增量路径最坏 O(n²)。BACKLOG 建议先做 5000 行的合成基准，再决定是否重构；候选方案是 key 到下标的字典加最小移动、等量的大规模重排也走一次 `Reset`、分片集合。
-- 键盘导航：树形已有 Left / Right 折叠和展开，扁平只有默认的上下键；两者都缺 Home、End、type-ahead 和完整的 UIA 语义。约束是不回到 `TreeView`，不为每行创建重量级的 Peer。
+- `VisibleListSync` 的增量路径最坏 O(n²)，但《BACKLOG.md》2026-12-06 用 `--diag-bench` 实测 5000 节点全乱序 200 次 p99≈15.3ms、每次 ≈0.1KB，已决定不重构；若未来规模显著扩大再评估 key→index 字典加最小移动等方案。
+- 键盘导航已有 Left / Right 折叠展开、Home / End、PageUp / PageDown、首字母 type-ahead（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`、`Views/ProcessListKeyboardNavigation.cs`）；缺少的只剩完整 UIA 客户端语义，2026-12-06 已标记 Won't Fix（见 BACKLOG）。约束是不回到 `TreeView`，不为每行创建重量级的 Peer。
 - 三条管线各自实现，没有公共抽象。统一它们会打破现在的解耦，需要单独评估。
 - 原生偏移断言已覆盖磁盘字段和端口行结构的关键合成布局。`SelfTest.Disk` 验证 `ReadOffset` / `WriteOffset`，`SelfTest.Ports` 验证 TCP4/TCP6/UDP4/UDP6 以及截断表拒绝，真机字段校验仍由 `--diag-perf` 负责。
 - `SearchScrollDiagnostics` 直接访问 `window.ProcessList` 和 VM 的公开成员。改 XAML 元素名或 VM 成员会连带打断 `--diag-search*`。
 - 窗口层的编排逻辑仍主要靠 UI 回归脚本覆盖，代码文件已拆分以控制职责和文件规模。
-- 同级排序不实时、树杀只覆盖点击时的快照、端口表只有 PID，这些是已接受的取舍。
+- 同级排序不实时、树杀只覆盖点击时的快照、端口表本身只有 owner PID（名称靠每轮核验创建时间反查），这些是已接受的取舍。
 
 ## 15. 延伸阅读
 
-- **现行设计**：[design/README.md](design/README.md) 是索引。[design-refactor.md](design/design-refactor.md) 记录快照所有权、批量 Reset、越界解析这几处修复的由来。[design-network-view.md](design/design-network-view.md) 的第 2.2 节、第 3 节（轮询结构）、第 4 节（Diff）和第 7 节仍与代码一致；开头的状态数字和第 8 节已过期；第 2.1 节的公开 API、第 5 节的名称反查、第 6 节的接口代码写的是当时已实现、随后被删除或改名的版本，与现状不符。
+- **设计文档索引**：[design/README.md](design/README.md)。其中 `design-refactor.md` 与 `design-network-view.md` 是 2026-11-25/26 的历史记录（文件头已标注），自检条数、性能数字、接口草案和部分路径已过期，当前实现以本文、源码和 README 为准；现行架构没有独立的 design 文档，§5–§10 是唯一的状态描述。
 - **历史决策**：`docs/design/archive/` 下的 `design-round0.md`（数据源选型、线程模型、最初的风险判断）和 `design-round2.md`（状态分层）最值得读。归档文档不再代表当前实现。
 - **选型记录**：[perf-api-selection.md](perf-api-selection.md)。GPU 部分已被 DXCore 实现取代，文件头有标注。
 - **规范与流程**：[CODE_STANDARDS.md](CODE_STANDARDS.md)、[COMMIT_CONVENTION.md](COMMIT_CONVENTION.md)。
