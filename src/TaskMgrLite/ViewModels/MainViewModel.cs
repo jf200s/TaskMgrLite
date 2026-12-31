@@ -302,14 +302,14 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 buffer, count, searchActive: true);
         }
 
-        // 1) 已退出（含 PID 复用的旧 key）
+        // 1) 已退出（含 PID 复用的旧 key）；只清缓存，不在此预删 Rows：
+        //    预删会压低 Rows.Count，放大 VisibleListSync 的差值而触发整表 Reset。
         _table.RemoveDead(_deadRows);
         for (int i = 0; i < _deadRows.Count; i++)
         {
             ProcessRowViewModel row = _deadRows[i];
             _details.Forget(row.KeyStruct);
             _fileDescriptions?.Forget(row.KeyStruct);
-            Rows.Remove(row);   // 树模式下不可见时是空操作
         }
 
         if (_selectedRow is not null && !_table.IsAlive(_selectedRow.KeyStruct))

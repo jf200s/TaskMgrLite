@@ -133,6 +133,7 @@ public static partial class SelfTest
         Check("failed sample keeps last snapshot", FailedSampleKeepsLastSnapshot);
         Check("metrics session stop is non-blocking", MetricsSessionStopsWithoutBlockingCaller);
         Check("parse into validates bounds", ParseIntoBounds);
+        Check("dead rows replace incrementally without reset", ApplySnapshotReplacesDeadRowsWithoutReset);
         Check("process parser matches toolhelp oracle", ProcessParserMatchesReferenceOracle);
         Check("oracle comparison rejects field mismatch", OracleComparisonRejectsFieldMismatch);
         Check("bulk visible sync resets once", BulkVisibleSync);

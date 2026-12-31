@@ -222,6 +222,56 @@ public static partial class SelfTest
         }
     }
 
+    private static void ApplySnapshotReplacesDeadRowsWithoutReset()
+    {
+        const int total = 537;
+        const int churn = 33;
+
+        var vm = new MainViewModel(useRealData: false, stats: false, probeExit: false);
+        try
+        {
+            int resets = 0;
+            vm.Rows.CollectionChanged += (_, e) =>
+            {
+                if (e.Action == NotifyCollectionChangedAction.Reset) resets++;
+            };
+
+            var first = new ProcessSample[total];
+            for (int i = 0; i < total; i++)
+                first[i] = SampleForTable((uint)(i + 1), 0, 100, $"proc-{i:D3}.exe");
+
+            vm.ApplySnapshotForTest(first, total);
+            Equal(total, vm.Rows.Count, "first frame rows");
+            Equal(1, resets, "first frame resets once from empty");
+
+            // 高负载实测量级：33 个退出 + 33 个新建，总数不变。
+            // 旧实现先在 ApplySnapshot 里 Rows.Remove 33 行，Rows.Count 降为 504，
+            // 与 537 的差值 33 > bulkThreshold(32) 触发整表 Reset。
+            var next = new ProcessSample[total];
+            int n = 0;
+            for (int i = 0; i < total - churn; i++)
+                next[n++] = SampleForTable((uint)(i + 1), 0, 100, $"proc-{i:D3}.exe");
+            for (int i = 0; i < churn; i++)
+                next[n++] = SampleForTable((uint)(2000 + i), 0, 100, $"new-{i:D2}.exe");
+
+            vm.ApplySnapshotForTest(next, total);
+
+            Equal(1, resets, "dead rows replaced incrementally without reset");
+            Equal(total, vm.Rows.Count, "rows after churn");
+
+            var keys = new HashSet<ProcKey>();
+            foreach (ProcessRowViewModel row in vm.Rows)
+                keys.Add(row.KeyStruct);
+
+            True(keys.Contains(new ProcKey(2000, 100)), "new row present");
+            True(!keys.Contains(new ProcKey(total, 100)), "dead row removed from Rows");
+        }
+        finally
+        {
+            vm.Dispose();
+        }
+    }
+
     private static void ParseIntoBounds()
     {
         const int header = ProcessEnumerator.HeaderSize;

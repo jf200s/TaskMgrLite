@@ -38,4 +38,8 @@ public sealed partial class MainViewModel
 
     /// <summary>窗口 Loaded 时直接应用提前采集完成的快照；后续已排队空调用会安全返回。</summary>
     internal void ApplyLatestSnapshot() => PullSnapshot();
+
+    /// <summary>测试用：绕开采集线程直接应用一帧快照。</summary>
+    internal void ApplySnapshotForTest(ProcessSample[] buffer, int count) =>
+        ApplySnapshot(new ProcessSnapshot(buffer, count, 0, 0, returner: null));
 }
