@@ -2,7 +2,7 @@
 
 > **已被取代：GPU 部分（0.1.05，2026-11-27）**
 >
-> 本文 §0 和 §6 的结论——“DXGI 做不了 GPU 占用率、v1 占用率显示 N/A、只能做本进程显存”——已不再成立。0.1.05 把 GPU 采集整体迁到 DXCore，实现了全系统 GPU 引擎占用率和全系统专用显存，详见 [CHANGELOG.md](../CHANGELOG.md) 的 `[0.1.05]` 段和 `src/TaskMgrLite/Core/DxCoreGpuMonitor.cs`。
+> 本文 §0 和 §6 的结论——“DXGI 做不了 GPU 占用率、v1 占用率显示 N/A、只能做本进程显存”——已不再成立。0.1.05 把 GPU 采集整体迁到 DXCore，实现了全系统 GPU 引擎占用率和全系统专用显存，详见 [CHANGELOG.md](../CHANGELOG.md) 的 `[0.1.05]` 段和 `src/TaskMgrLite.Core/DxCoreGpuMonitor.cs`。
 >
 > 正文保留为 2026-11-26 的选型调研记录，不做改写；除 GPU 外的选型结论仍与当前实现一致。
 >

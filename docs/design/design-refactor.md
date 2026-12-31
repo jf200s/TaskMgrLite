@@ -1,5 +1,9 @@
 # Refactor / Bugfix：红队审查后
 
+> 本文是 2026-11-26 的历史审查记录：其中的自检条数（43）、启动/内存数字与
+> `Core/`、`ViewModels/` 等路径都是当时的状态。当前模块位置见
+> [docs/ARCHITECTURE.md](../ARCHITECTURE.md) §2，当前性能数字见 README 与 CHANGELOG。
+
 本轮只修 Bug，不新增功能。所有 P0/P1 修复均附自检用例，最后重新跑了启动与 125 秒真实长跑。
 
 ## P0-1 采集线程 Dispose 竞态

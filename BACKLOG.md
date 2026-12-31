@@ -28,7 +28,7 @@
 
 **结论（2026-12-06）：已验证，性能符合预期，不重构。**
 
-用 `--diag-bench`（`Core/ListSyncBenchmark.cs`）构造 5000 个稳定 key，对同一个 5000 行目标每轮整体打乱顺序（不增删，强制走最坏情形的逐条 `RemoveAt`/`Insert` 路径，不触发 `bulkThreshold` 的整体 Reset），跑 200 次取分布：
+用 `--diag-bench`（`tests/TaskMgrLite.Tests/ListSyncBenchmark.cs`）构造 5000 个稳定 key，对同一个 5000 行目标每轮整体打乱顺序（不增删，强制走最坏情形的逐条 `RemoveAt`/`Insert` 路径，不触发 `bulkThreshold` 的整体 Reset），跑 200 次取分布：
 
 ```
 VisibleListSync full-shuffle diff: nodes=5000 iterations=200
@@ -50,7 +50,7 @@ allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
 
 **结论（2026-12-06）：Won't Fix。**
 
-现有键盘导航已满足核心需求：Home/End、PageUp/PageDown、首字母 type-ahead 都已实现（`Core/ListNavigation.cs`、`Core/TypeAheadMatcher.cs`、`Views/ProcessListKeyboardNavigation.cs`，见 CHANGELOG），加上此前已有的树形 Left/Right 折叠/展开，纯键盘已能完成选择、滚动定位、按名称跳转。引入完整的 UIA 客户端语义（为进程行补 `AutomationPeer`/`AutomationProperties`，让 Name/Level/ExpandCollapseState 对 UIA 客户端可读）会增加不必要的内存开销——Round 4 实测“Mica + 选中详情 + UIA 已附加”上限是 63.6MB，高于不附加 UIA 时的基线——而对日常使用场景的收益极低。
+现有键盘导航已满足核心需求：Home/End、PageUp/PageDown、首字母 type-ahead 都已实现（`src/TaskMgrLite.Core/ListNavigation.cs`、`src/TaskMgrLite.Core/TypeAheadMatcher.cs`、`Views/ProcessListKeyboardNavigation.cs`，见 CHANGELOG），加上此前已有的树形 Left/Right 折叠/展开，纯键盘已能完成选择、滚动定位、按名称跳转。引入完整的 UIA 客户端语义（为进程行补 `AutomationPeer`/`AutomationProperties`，让 Name/Level/ExpandCollapseState 对 UIA 客户端可读）会增加不必要的内存开销——Round 4 实测“Mica + 选中详情 + UIA 已附加”上限是 63.6MB，高于不附加 UIA 时的基线——而对日常使用场景的收益极低。
 
 **不做的范围**：进程行 `AutomationPeer`/`AutomationProperties`；端口列头自定义 `StackPanel` 的 UIA Name；端口视图键盘排序入口。
 
@@ -65,15 +65,14 @@ allocation total=21.9KB  avg/iter=0.1KB  max-single-iter=0.2KB
 | 树杀只覆盖点击时快照 | `docs/design/archive/design-round3.md` §6 第 3 条 / README；2026-12-06 已定基调，见下方“设计决策” | 点击后新出生的后代不在本轮计划内；行为基调已定（best-effort + 杀后只读核验提示），尚未实现 |
 | Toast 8 秒自动隐藏 | `docs/design/archive/design-round3.md` §6 第 4 条 | 失败详情需用户手动点开，不主动打断 |
 | 搜索是 150ms 防抖 + `View.Refresh()` | `docs/design/archive/design-round3.md` §6 第 5 条 | 每次刷新遍历当前行，500 行可接受；万级进程需要增量索引 |
-| 专用工作集 61→70.8MB 漂移 | `docs/design/design-refactor.md` 已知剩余 | 125 秒内仍低于 80MB，需要更长时间观察是否收敛 |
-| 800ms 启动目标未达成 | `docs/design/design-refactor.md` / README | 0.1.03 交流供电热启动中位 844.5ms（典型 800.5ms），不为几十毫秒做未经验证的裁剪 |
-| 强杀时可能丢日志尾部 | `docs/design/design-refactor.md` 已知剩余 | 正常关闭和致命异常会 `Flush` |
-| 自包含发布包约 138.1MB、无安装器、未签名 | README | 本轮自包含包为 138.1MB 解压、62.0MB zip，同时提供约 0.8MB 解压的 framework-dependent 包；首次运行可能触发 SmartScreen |
+| 专用工作集随负载上移 | README 性能基线 | 2026-12-30 长跑 mean 71.6MB / max 83.2MB（峰值出现在 t≈130–140s，已超过 0.2.00 的 69MB 与 80MB 观测线）；同一时段 0.2.00 包也测到 83.1MB，系进程数与机器负载所致，Gen2=0、托管堆有界，按未发现泄漏处理，需更长观察 |
+| 800ms 启动目标未达成 | README 性能基线 | 2026-12-31 内容专项名称首帧中位 900.2ms、七列 1183.15ms；0.2.00 低负载历史中位 812ms。不再为几百毫秒做未经验证的裁剪 |
+| 强杀时可能丢日志尾部 | README | 正常关闭和致命异常会 `Flush` |
+| 自包含发布包约 137.7MB、无安装器、未签名 | README 已知限制 | 2026-12-30 实测自包含包 137.7MB 解压、61.8MB zip，同时提供约 0.47MB 解压的 framework-dependent 包；首次运行可能触发 SmartScreen |
 | PPL/系统进程即使提权也可能读不到、杀不掉 | README / `docs/design/archive/design-round4.md` | 属系统保护，不承诺绕过 |
 | Mica 90% 暗色罩层偏弱 | `docs/design/archive/design-round4.md` §8 | 调低 alpha 需重新做文字对比度验收 |
 | UIA 附加抬高辅助功能内存 | `docs/design/archive/design-round4.md` §8 | 63.6MB 上限仍低于 80MB，做键盘/UIA 时复测 |
 | 右键菜单 UI 测试会移动鼠标、覆盖剪贴板 | `docs/design/archive/design-round4.md` §8 | 测试脚本会恢复，但运行期间不要操作桌面 |
-| 端口表 owner 身份解析 | `docs/ARCHITECTURE.md` §9；2026-12-29 已完成 | 当前端口帧每轮查询创建时间，名称按 `PID + CreateTime` 有界缓存；新 PID 或 PID 复用时才读取路径，查询失败移除旧值并显示 Unknown。重复 UDP 四元组仍会被合并。 |
 | 端口视图 2Hz 长时间（10 分钟级）运行未单独验证 | `docs/design/design-network-view.md` | 352–450 端口已验虚拟化；5000 端口下的 `VisibleListSync.Apply` 性能已随 2026-12-06 基准一并验证（同一方法），10 分钟长跑仍未做 |
 
 ### 树杀只覆盖点击时快照——设计决策（已定，未实现）

@@ -49,9 +49,10 @@
 ## 拆分规则
 
 - 一个文件围绕一个主要类型，文件名与它一致；与它强关联的小类型（枚举、记录、只服务于它的辅助静态类）可以同文件，不为每个小类型单开文件。
-- `partial` 只允许两种用途：
+- `partial` 只允许三种用途：
   1. 测试套件按领域物理拆分（`SelfTest.Tree.cs` 等）；
-  2. 极强耦合、无法独立成类型的实现细节，且文件名必须是 `Type.Part.cs`。
+  2. 极强耦合、无法独立成类型的实现细节，且文件名必须是 `Type.Part.cs`；
+  3. 窗口/视图层按职责拆分 code-behind（`MainWindow.xaml.cs`、`MainWindow.Navigation.cs`、`MainWindow.ListInteraction.cs`、`MainWindow.ProcessActions.cs`、`MainWindow.StartupColumns.cs`），XAML handler 名与窗口字段保持在同一 partial 类型。
 - UI 代码：一个 `UserControl` 一个视图文件；共享样式放 `Themes/`；code-behind 只做控件事件接线，不写数据逻辑。
 - 纯逻辑优先放 `src/TaskMgrLite.Core/`，可被测试工程覆盖；UI 只做绑定、Diff 和调度。
 - `src/TaskMgrLite.Core/` 不得引用 UI 类型（`System.Windows*`、`System.Xaml`、`ViewModels/`、`Views/`、`MainWindow`、`App`），由测试工程 `--selftest` 的反射检查守卫（`SelfTest.Architecture.cs`）。
