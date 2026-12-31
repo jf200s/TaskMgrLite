@@ -175,6 +175,45 @@ internal static class NativeMethods
     public const int DWMWCP_ROUND = 2;
     public const int DWMSBT_MAINWINDOW = 2;
 
+    // 未文档化的 WCA_REDIRECTIONBITMAP_FILL_COLOR（0x23）：DWM 在窗口画出首帧前
+    // 用它填充尚未绘制的重定向表面，默认是白色。Windows 11 24H2 起才接受，旧系统返回 false。
+    public const int WCA_REDIRECTIONBITMAP_FILL_COLOR = 0x23;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WINDOWCOMPOSITIONATTRIBDATA
+    {
+        public int Attrib;
+        public IntPtr pvData;
+        public int cbData;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowCompositionAttribute(
+        IntPtr hwnd,
+        ref WINDOWCOMPOSITIONATTRIBDATA data);
+
+    /// <summary>
+    /// COLORREF 是 0x00BBGGRR；存放值的高字节必须是 0xFF，传 0 会重置属性而不是黑色。
+    /// </summary>
+    public static int RedirectionFillColor(byte r, byte g, byte b) =>
+        unchecked((int)(0xFF000000u | ((uint)b << 16) | ((uint)g << 8) | r));
+
+    public static bool TrySetRedirectionFillColor(IntPtr hwnd, int fillColor)
+    {
+        unsafe
+        {
+            int value = fillColor;
+            var data = new WINDOWCOMPOSITIONATTRIBDATA
+            {
+                Attrib = WCA_REDIRECTIONBITMAP_FILL_COLOR,
+                pvData = (IntPtr)(&value),
+                cbData = sizeof(int)
+            };
+            return SetWindowCompositionAttribute(hwnd, ref data);
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct MARGINS
     {

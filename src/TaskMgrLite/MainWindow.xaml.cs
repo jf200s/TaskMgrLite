@@ -70,6 +70,11 @@ public partial class MainWindow : Window
         {
             IntPtr hwnd = new WindowInteropHelper(this).Handle;
 
+            // 首帧前 DWM 会用这个颜色填未绘制的重定向表面，默认是白色（启动白屏的来源）。
+            // 与 XAML 里 Window 的 AppBackground (#141417) 保持一致；24H2 以下失败可忽略。
+            int fill = NativeMethods.RedirectionFillColor(0x14, 0x14, 0x17);
+            bool fillOk = NativeMethods.TrySetRedirectionFillColor(hwnd, fill);
+
             // 暗色标题栏：20 是 DWMWA_USE_IMMERSIVE_DARK_MODE，19 是旧 build 的属性号
             int on = 1;
             NativeMethods.DwmSetWindowAttribute(
@@ -87,7 +92,7 @@ public partial class MainWindow : Window
             int hr = NativeMethods.DwmSetWindowAttribute(
                 hwnd, NativeMethods.DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
 
-            Log.WriteLine($"[dwm] corner-hr={cornerHr} backdrop-hr={hr}");
+            Log.WriteLine($"[dwm] fill={fillOk} corner-hr={cornerHr} backdrop-hr={hr}");
 
             if (hr == 0)
             {

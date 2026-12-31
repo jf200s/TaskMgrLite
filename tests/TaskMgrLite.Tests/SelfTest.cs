@@ -125,6 +125,7 @@ public static partial class SelfTest
         Check("details error classification", DetailsErrorClassification);
         Check("file time formatting", FileTimeFormatting);
         Check("explorer select arguments", ExplorerSelectArguments);
+        Check("redirection fill color layout", RedirectionFillColorLayout);
         Check("row start time display", RowStartTimeDisplay);
         Check("collector dispose waits for worker", CollectorDisposeGuard);
         Check("command line buffer grows safely", CommandLineBufferGrow);

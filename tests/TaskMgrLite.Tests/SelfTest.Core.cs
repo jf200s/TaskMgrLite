@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using TaskMgrLite.Interop;
 using TaskMgrLite.ViewModels;
 
 namespace TaskMgrLite.Core;
@@ -502,6 +503,21 @@ public static partial class SelfTest
 
         True(!ExplorerLauncher.TryOpen(null, out string error) && error.Length > 0, "null path rejected");
         True(!ExplorerLauncher.TryOpen(@"C:\__taskmgr_no_such_file__.exe", out _), "missing file rejected");
+    }
+
+    private static void RedirectionFillColorLayout()
+    {
+        // 高字节 FF 防重置，低三字节是 0x00BBGGRR：#141417 → 0xFF171414。
+        Equal(unchecked((int)0xFF171414), NativeMethods.RedirectionFillColor(0x14, 0x14, 0x17),
+            "AppBackground 按 COLORREF 字节序编码");
+        Equal(0xFF, (NativeMethods.RedirectionFillColor(0, 0, 0) >> 24) & 0xFF,
+            "高字节保持 FF，纯黑也不能写成 0");
+        Equal(0x000001, NativeMethods.RedirectionFillColor(1, 0, 0) & 0x00FFFFFF,
+            "近黑 R=1 是 0x000001");
+
+        // 24H2 前调用失败只是返回 false，不能让窗口起不来。
+        True(!NativeMethods.TrySetRedirectionFillColor(IntPtr.Zero, unchecked((int)0xFF171414)),
+            "无效窗口句柄返回 false 而不是抛异常");
     }
 
     private static void RowStartTimeDisplay()
