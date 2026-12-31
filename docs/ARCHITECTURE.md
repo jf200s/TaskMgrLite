@@ -1,6 +1,6 @@
 # 架构说明
 
-本文描述当前代码的结构：模块划分、数据流、线程模型和约束，对应 2026-12-30 的代码。设计取舍的来龙去脉在 `docs/design/`（索引见 [design/README.md](design/README.md)），用法和命令行参数在 [README.md](../README.md)，文件规模与拆分规则在 [CODE_STANDARDS.md](CODE_STANDARDS.md)。这些内容本文只引用，不复制。
+本文描述当前代码的结构：模块划分、数据流、线程模型和约束，对应 2026-12-31 的代码。设计取舍的来龙去脉在 `docs/design/`（索引见 [design/README.md](design/README.md)），用法和命令行参数在 [README.md](../README.md)，文件规模与拆分规则在 [CODE_STANDARDS.md](CODE_STANDARDS.md)。这些内容本文只引用，不复制。
 
 ## 1. 总览
 
@@ -72,8 +72,8 @@ Log.Initialize
 → AppSettingsStore.Load() 读回自定义轮询间隔（文件缺失、损坏或版本不符回落默认值）
 → new MainViewModel(useRealData, stats, probeExit, restore, settings)
 → vm.StartData()（首份采集与窗口 XAML 初始化并行，幂等入口见 MainViewModel.Startup.cs）
-→ new MainWindow { DataContext = vm }
-→ window.Closed 挂 vm.Dispose；window.Loaded 挂 vm.Start() 和 vm.ApplyLatestSnapshot()
+→ new MainWindow { DataContext = vm }（构造时只保留名称列，其余列保留原对象延迟补回）
+→ window.Closed 挂 vm.Dispose；window.Loaded 挂 vm.Start()、vm.ApplyLatestSnapshot() 和后补列调度
 → StartupProbe.Attach(window)
 → window.Show()
 ```
@@ -87,6 +87,8 @@ Log.Initialize
 | 默认、`--fake`、`--stats`、`--probe-exit` | 建 | 0 |
 
 - 启动耗时里的首帧由两半拼成：`StartupProbe.Attach` 订阅渲染回调，首个快照应用时 `MarkDataReady` 打点。去掉任何一半都能编译通过，但 `scripts/check.ps1` 的启动步骤会失败。
+- 进程首屏采用渐进呈现：窗口构造时暂存并移除六个次要列，只让名称列参与第一次真实列表布局；名称列首帧的 `CompositionTarget.Rendering` 之后再以 `Loaded` 优先级把原列对象补回（不再用 `ApplicationIdle` 排队，那里会被启动期的后台回调挤后几十毫秒）。PID、父 PID、CPU、内存、句柄和命令行六个后补列都使用 `DisplayMemberBinding`，只有名称列保留树形模板；后补文本沿用列表的隐式样式，父 PID 和句柄在文本 `Loaded` 时按绑定路径恢复原 `TextMuted` 配色，命令行在同一时机恢复左对齐、灰色、截断和整行 ToolTip，不为它们回退到完整单元格模板。`first-frame-ms` 表示真实名称列表可操作的首帧，`columns-frame` 表示七列完整显示后的首帧，两者分别记录，不能混用或只报较快的一项。
+- 首帧前 DWM 会用窗口重定向表面的填充色绘制尚未画过的内容，默认是白色——这是启动瞬间白色空壳的根因（主题、Mica、`CompositionTarget.BackgroundColor` 都无关）。`OnSourceInitialized` 用未文档化的 `SetWindowCompositionAttribute` + `WCA_REDIRECTIONBITMAP_FILL_COLOR`（0x23，Windows 11 24H2 起接受，旧系统返回 false 静默忽略）把它设成 `#141417`，与窗口背景一致。
 - **日志**（`Core/Log.cs`）没有级别，靠 `[boot]`、`[collector]`、`[enum]` 这类标签区分。写到 `%TEMP%\TaskMgrLite\run.log` 和 exe 目录下的 `logs\run.log`，指定模式下同时附加控制台。文件每次启动清空，退出或致命异常时才 Flush，进程被强杀会丢最后几行。
 
 ## 4. 外壳与分区切换
@@ -118,7 +120,7 @@ UI 线程
   2. `Take()` 之后所有权归 UI，UI 必须释放，写在 `PullSnapshot` 的 `finally` 里。
   3. UI 不接管时只能走 `DiscardLatest()`，例如 `BeginInvoke` 失败。
 - **背压**：槽位覆盖式只留最新一帧；`_uiPending` 保证 UI 线程最多挂一个待处理的拉取；连续的手动刷新合并成一次。
-- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 仅在搜索生效时把当前集合送入文件描述队列 → 删除死行并清掉它的懒加载缓存 → 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。无搜索时的 48 项有限预热改在首帧打点之后以 `ApplicationIdle` 优先级执行，不与真实数据首帧争用；`window.Loaded` 对已提前产出的首份快照直接调用 `ApplyLatestSnapshot`，不再多等一次 Dispatcher 回合。枚举或解析失败时不向 `SnapshotSlot` 发布快照（不顶掉槽内最后一份好数据），改由 `SampleFailed` 事件通知 UI 在状态栏显示失败码，进程列表停在上一帧不清空。
+- **`ApplySnapshot` 的固定顺序**：行表标记存活 → 仅在搜索生效时把当前集合送入文件描述队列 → 清死行缓存（不在 `Rows` 里预删，可见行交给 `VisibleListSync` 按 key 差分删除，避免预删压低 `Rows.Count`、放大差值触发整表 `Reset`）→ 选中行已死则清空选中 → 更新或新增行 → 剪掉已退出进程的折叠状态 → 重建可见序列 → 刷状态栏。无搜索时的 48 项有限预热改在首帧打点之后以 `ApplicationIdle` 优先级执行，不与真实数据首帧争用；`window.Loaded` 对已提前产出的首份快照直接调用 `ApplyLatestSnapshot`，不再多等一次 Dispatcher 回合。枚举或解析失败时不向 `SnapshotSlot` 发布快照（不顶掉槽内最后一份好数据），改由 `SampleFailed` 事件通知 UI 在状态栏显示失败码，进程列表停在上一帧不清空。
 - **CPU 百分比**是占全机总容量的比例，由相邻两帧的 `UserTime + KernelTime` 差值得出。新出现的进程第一帧没有基准，值是 `-1`，显示为“—”。
 
 ## 6. 状态分层：从快照到可见行
@@ -154,7 +156,7 @@ Rows（BulkObservableCollection）→ ListCollectionView → ListView 虚拟化
 - **折叠时的选中迁移**：折叠选中行的祖先时，选中迁到被折叠的节点，详情面板因此不清空。必须先重建可见行，再设 `SelectedRow`，否则 ListView 删除被隐藏的行时会把 TwoWay 绑定清成 null。
 - **排序**：树形只排同级，父子始终相邻。默认按名称（忽略大小写），PID 和创建时间决胜；数值列的方向只作用于排序列。顺序不是实时的，只有排序列、方向或组成员变化才重排，数值每秒变化不会让行跳动。平铺模式下把 `SortDescription` 交给 `ListCollectionView`，没点列头时保持系统枚举顺序；切回树形必须清空视图排序，否则父子被打散。
 - **搜索**：150ms 防抖，平铺 `FilterRow` 与树形 `MarkIncluded` 共用 `ProcessFilter` 按映像名、文件描述或 PID 子串匹配，命令行不参与。无搜索时只在首个真实数据帧后做一次 48 项有限空闲预热，搜索词真正应用且非空时把当前进程集合加入队列，后续快照只补充新进程。文件描述通过 `TreeVisibility.Rebuild` 旁传索引对齐的复用数组给树过滤，平铺则实时查 `FileDescriptionService`，两边选中集合一致；描述后台补齐后只在搜索词非空且未 Dispose 时合并刷新（树形重建 `Rows`，平铺 `View.Refresh()`），稳态展平零分配。树形下由匹配的行重建森林，父进程不匹配的行升为根，此时 `Rows` 只含匹配行，进程总数要取行表而不是 `Rows.Count`；平铺下靠 `View.Filter` 隐藏行，`Rows` 仍是全量。
-- **集合同步**：`ListCollectionView` 不支持多元素 Add 通知，批量变更只能发一次 `Reset`。期望序列与当前集合的数量差超过 32，或调用方强制时，整表 `ReplaceAll`；其余走增量的插入、删除和移动。`Reset` 会让 ListView 清掉选中，重建后要把选中补回。
+- **集合同步**：`ListCollectionView` 不支持多元素 Add 通知，批量变更只能发一次 `Reset`。期望序列与当前集合的数量差超过 32，或调用方强制时，整表 `ReplaceAll`；其余走增量的插入、删除和移动。`Reset` 会让 ListView 清掉选中，重建后要把选中补回。行的 `Depth` / `HasChildren` / `IsExpanded` 在集合通知前写好，首屏容器创建时直接读取最终树状态，避免 Reset 后再触发一轮逐行布局。
 - **不用 TreeView**：WPF 的 `TreeView` 虚拟化不可用，所以用扁平可见行加 ListView 虚拟化，展开和折叠只改可见行集合，不碰控件树。
 
 ## 7. 懒加载详情
