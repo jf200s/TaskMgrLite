@@ -14,7 +14,7 @@ public enum MainSection
     Performance
 }
 
-public sealed class MainViewModel : ObservableObject, IDisposable
+public sealed partial class MainViewModel : ObservableObject, IDisposable
 {
     // --fake 压测用的假数据源；真实模式下不启动。
     private readonly FakeProcessData _fake = new();
@@ -53,29 +53,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private ProcessViewMode _viewMode = ProcessViewMode.Tree;
 
-    // 顶层视图：进程 / 网络端口 / 性能。切换只影响可见性和对应采集器的生命周期，不动进程集合。
-    private MainSection _section = MainSection.Processes;
-    private NetworkViewModel? _network;
-
     // 列排序状态。属于视图层但不属于某个模式：平铺交给视图排序，
     // 树形只排同级、父子仍然相邻。挂在 VM 上，模式切换和提权恢复共用同一份事实。
     private SortState _sort = SortState.Empty;
 
     private int _uiPending;
     private bool _firstApplied;
+    private bool _dataStarted;
 
     private readonly DispatcherTimer _searchDebounce;
     private string _searchText = string.Empty;
     private string _appliedSearchText = string.Empty;
     private string _statusText = "就绪";
-    private readonly string _modeText;
+    private string _modeText = string.Empty;
 
-    public MainViewModel(bool useRealData, bool stats, bool probeExit, UiState? restore = null)
+    public MainViewModel(
+        bool useRealData,
+        bool stats,
+        bool probeExit,
+        UiState? restore = null,
+        AppSettings? settings = null,
+        string? settingsPath = null)
     {
         UseRealData = useRealData;
         _statsEnabled = stats;
         _probeExit = probeExit;
-        _modeText = useRealData ? "真实数据 · 1Hz 采集线程" : $"假数据 · {FakeProcessData.Total} 行（--fake）";
+        InitializeSettings(settings, settingsPath);
+        _modeText = BuildModeText();
         _dispatcher = Dispatcher.CurrentDispatcher;
 
         // 提权重启恢复：直接初始化字段，不走 SearchText setter 的 150ms 防抖。
@@ -138,16 +142,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // 列头排序箭头用。树形下排序同样生效（只排同级），箭头不变暗。
     public string? SortKey => _sort.Key;
     public ListSortDirection SortDirection => _sort.Direction;
-
-    public NetworkViewModel NetworkVM => _network ??= new NetworkViewModel(
-        _dispatcher, ProcessIdentity.TryGetLiveCreateTime, ProcessIdentity.TryGetLiveIdentity);
-    public RelayCommand ShowProcessesCommand { get; }
-    public RelayCommand ShowNetworkCommand { get; }
-    public RelayCommand ShowPerformanceCommand { get; }
-
-    public bool IsProcessView => _section == MainSection.Processes;
-    public bool IsNetworkView => _section == MainSection.Network;
-    public bool IsPerformanceView => _section == MainSection.Performance;
 
     public ProcessRowViewModel? SelectedRow
     {
@@ -236,45 +230,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// <summary>搜索有生效但一条也不匹配：列表需要明确说“没有匹配”，而不是留一片空白。</summary>
     public bool IsEmptySearchResult => VisibleCount == 0 && !string.IsNullOrWhiteSpace(_appliedSearchText);
 
-    public void Start()
-    {
-        if (UseRealData)
-        {
-            StartCollector();
-        }
-        else
-        {
-            LoadFakeRows();
-            TaskMgrLite.Diagnostics.StartupProbe.MarkDataReady();
-            _fake.StartMutating(() => Rows);
-        }
-
-        if (_statsEnabled)
-        {
-            Log.WriteLine("[stats] 采样开始：专用工作集 / 工作集 / 私有提交 / Gen2 / 句柄 / 分配速率");
-            _statsTimer.Start();
-        }
-
-        if (_probeExit)
-        {
-            var quit = new DispatcherTimer(DispatcherPriority.Background)
-            {
-                Interval = TimeSpan.FromMilliseconds(3000)
-            };
-            quit.Tick += (_, _) =>
-            {
-                quit.Stop();
-                Application.Current.Shutdown();
-            };
-            quit.Start();
-        }
-    }
-
     // ---------------- 采集线程 ----------------
 
     private void StartCollector()
     {
-        _collector = new ProcessCollector(logStats: _statsEnabled);
+        _collector = new ProcessCollector(logStats: _statsEnabled, tickMs: _settings.ProcessIntervalMs);
         _collector.SnapshotReady += OnSnapshotReady;
         _collector.SampleFailed += OnSampleFailed;
         _collector.Start();
@@ -336,17 +296,20 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         int count = snapshot.Count;
         ProcessSample[] buffer = snapshot.Buffer;
         _table.BeginSnapshot(buffer, count);
-        _fileDescriptions?.EnqueueFromSnapshot(
-            buffer, count, !string.IsNullOrWhiteSpace(_appliedSearchText));
+        if (!string.IsNullOrWhiteSpace(_appliedSearchText))
+        {
+            _fileDescriptions?.EnqueueFromSnapshot(
+                buffer, count, searchActive: true);
+        }
 
-        // 1) 已退出（含 PID 复用的旧 key）
+        // 1) 已退出（含 PID 复用的旧 key）；只清缓存，不在此预删 Rows：
+        //    预删会压低 Rows.Count，放大 VisibleListSync 的差值而触发整表 Reset。
         _table.RemoveDead(_deadRows);
         for (int i = 0; i < _deadRows.Count; i++)
         {
             ProcessRowViewModel row = _deadRows[i];
             _details.Forget(row.KeyStruct);
             _fileDescriptions?.Forget(row.KeyStruct);
-            Rows.Remove(row);   // 树模式下不可见时是空操作
         }
 
         if (_selectedRow is not null && !_table.IsAlive(_selectedRow.KeyStruct))
@@ -372,9 +335,24 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             _firstApplied = true;
             TaskMgrLite.Diagnostics.StartupProbe.MarkDataReady();
+
+            // 文件描述只服务搜索，不占真实数据首帧；首帧后的空闲期仍做原来的 48 项有限预热。
+            if (_fileDescriptions is not null && string.IsNullOrWhiteSpace(_appliedSearchText))
+            {
+                _dispatcher.BeginInvoke(
+                    DispatcherPriority.ApplicationIdle,
+                    new Action(WarmupFileDescriptions));
+            }
+
             if (_statsEnabled)
                 _stats.LogFirstSnapshotCrossCheck(_table.Count);
         }
+    }
+
+    private void WarmupFileDescriptions()
+    {
+        if (_disposed || !string.IsNullOrWhiteSpace(_appliedSearchText)) return;
+        _fileDescriptions?.EnqueueWarmupFromNodes(_table.Nodes, _table.NodeCount);
     }
 
     // ---------------- Round 3：命令行 / 结束进程 ----------------
@@ -449,44 +427,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _sort.Direction);
     }
 
-    private void ShowProcesses()
-    {
-        if (_section == MainSection.Processes) return;
-        _section = MainSection.Processes;
-        _network?.Deactivate();
-        NotifySectionChanged();
-    }
-
-    private void ShowNetwork()
-    {
-        if (_section == MainSection.Network) return;
-        _section = MainSection.Network;
-        if (UseRealData) NetworkVM.Activate();
-        else NetworkVM.ShowUnavailable("假数据模式不读取真实端口");
-        NotifySectionChanged();
-    }
-
-    private void ShowPerformance()
-    {
-        if (_section == MainSection.Performance) return;
-        _section = MainSection.Performance;
-        _network?.Deactivate();
-        NotifySectionChanged();
-    }
-
-    private void NotifySectionChanged()
-    {
-        OnPropertyChanged(nameof(IsProcessView));
-        OnPropertyChanged(nameof(IsNetworkView));
-        OnPropertyChanged(nameof(IsPerformanceView));
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
 
         _network?.Dispose();
+        _performance?.Dispose();
         _fake.StopMutating();
         _statsTimer.Stop();
         _searchDebounce.Stop();
@@ -511,7 +458,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void RebuildFromCurrentNodes(bool forceReset = false)
     {
-        _table.SyncDescriptions(_fileDescriptions);
+        _table.SyncDescriptions(_fileDescriptions, IsTreeMode && !string.IsNullOrWhiteSpace(_appliedSearchText));
         _visibility.Rebuild(_flattener, _table.Nodes, _table.NodeCount, _viewMode,
             _sort, _table.OrderValues, _appliedSearchText, _table.Descriptions);
 
@@ -522,6 +469,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ProcessRowViewModel? keepSelected = _selectedRow;
         bool restoreSelection = keepSelected is not null &&
                                 _visibility.DesiredKeys.Contains(keepSelected.KeyStruct);
+
+        for (int i = 0; i < desired.Count; i++)
+        {
+            FlatNode node = desired[i];
+            ProcessRowViewModel row = _table.Rows[node.Key];
+            row.Depth = node.Depth;
+            row.HasChildren = node.HasChildren;
+            row.IsExpanded = !_visibility.Collapsed.Contains(node.Key);
+        }
 
         if (Rows.Count == 0 && desired.Count > 0)
         {
@@ -546,15 +502,6 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 bulkBuffer: _pendingAdds,
                 replaceAll: Rows.ReplaceAll,
                 forceReplaceAll: forceReset);
-        }
-
-        for (int i = 0; i < desired.Count; i++)
-        {
-            ProcessRowViewModel row = Rows[i];
-            FlatNode node = desired[i];
-            row.Depth = node.Depth;
-            row.HasChildren = node.HasChildren;
-            row.IsExpanded = !_visibility.Collapsed.Contains(node.Key);
         }
 
         if (restoreSelection && !ReferenceEquals(_selectedRow, keepSelected))

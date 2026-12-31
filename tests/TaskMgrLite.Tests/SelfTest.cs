@@ -67,6 +67,15 @@ public static partial class SelfTest
         Check("port known processes map captures identity", PortKnownProcessesMapUsesCreateTimeAndName);
         Check("restore keeps view mode with search", UiStateNormalizeKeepsMode);
         Check("main section state tracks performance", MainSectionStateTracksPerformance);
+        Check("performance vm owned by main viewmodel", PerformanceVmOwnedByMainViewModel);
+        Check("startup data is idempotent", StartupDataIsIdempotent);
+        Check("app settings defaults and normalize", AppSettingsDefaultsAndNormalize);
+        Check("app settings typed validation", AppSettingsTypedValidation);
+        Check("app settings store round-trips", AppSettingsStoreRoundTrip);
+        Check("polling rate formatting", PollingRateFormatting);
+        Check("apply settings updates runtime vms", ApplySettingsUpdatesRuntimeVms);
+        Check("runtime interval setters clamp", RuntimeIntervalSettersClamp);
+        Check("port owner cache handles concurrent resolve", PortOwnerCacheHandlesConcurrentResolve);
         Check("sort next flips same key", SortNextFlipsSameKey);
         Check("sort next resets on new key", SortNextResetsOnNewKey);
         Check("sort state only reaches the flat view", SortStateModeGate);
@@ -116,6 +125,7 @@ public static partial class SelfTest
         Check("details error classification", DetailsErrorClassification);
         Check("file time formatting", FileTimeFormatting);
         Check("explorer select arguments", ExplorerSelectArguments);
+        Check("redirection fill color layout", RedirectionFillColorLayout);
         Check("row start time display", RowStartTimeDisplay);
         Check("collector dispose waits for worker", CollectorDisposeGuard);
         Check("command line buffer grows safely", CommandLineBufferGrow);
@@ -123,6 +133,7 @@ public static partial class SelfTest
         Check("failed sample keeps last snapshot", FailedSampleKeepsLastSnapshot);
         Check("metrics session stop is non-blocking", MetricsSessionStopsWithoutBlockingCaller);
         Check("parse into validates bounds", ParseIntoBounds);
+        Check("dead rows replace incrementally without reset", ApplySnapshotReplacesDeadRowsWithoutReset);
         Check("process parser matches toolhelp oracle", ProcessParserMatchesReferenceOracle);
         Check("oracle comparison rejects field mismatch", OracleComparisonRejectsFieldMismatch);
         Check("bulk visible sync resets once", BulkVisibleSync);
@@ -158,6 +169,7 @@ public static partial class SelfTest
         Check("row table applies snapshot and reuses rows", RowTableAppliesSnapshot);
         Check("row table treats pid reuse as a new row", RowTableTreatsPidReuseAsNewRow);
         Check("row table loads items and maps pids", RowTableLoadsItemsAndMapsPids);
+        Check("row table syncs descriptions only when needed", RowTableSyncsDescriptionsOnlyWhenNeeded);
         Check("tree visibility rebuilds tree and flat", TreeVisibilityRebuildsTreeAndFlat);
         Check("tree visibility prunes leaf collapse", TreeVisibilityPrunesLeafCollapse);
         Check("tree visibility keeps collapse while filtering", TreeVisibilityKeepsCollapseWhileFiltering);

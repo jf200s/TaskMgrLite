@@ -9,7 +9,7 @@ namespace TaskMgrLite.Core;
 /// 读取 TCP/UDP 的 IPv4 / IPv6 四张 owner-PID 表。
 ///
 /// 只有 ReadAll()：全系统端口，供独立的网络端口视图按需轮询。
-/// 这里不会在任何 1Hz 进程采集路径上被调用。
+/// 这里不会在任何进程采集路径上被调用。
 /// </summary>
 public static class PortReader
 {
@@ -17,7 +17,7 @@ public static class PortReader
 
     private const int MaxTableBytes = 64 * 1024 * 1024;
 
-    // 端口视图按 2Hz 轮询。每张表的日志只在失败签名变化时写一条，
+    // 端口视图按配置间隔轮询（默认 2Hz）。每张表的日志只在失败签名变化时写一条，
     // 否则某张表持续被拒绝/出错会把 run.log 刷满（它还会镜像到程序目录）。
     // 轮询是串行的，状态只在这里，不引入锁。
     private static readonly PortTableFailureLog TableLog = new();
@@ -425,7 +425,7 @@ internal enum PortLogAction
 
 /// <summary>
 /// 端口表失败日志的状态机：每张表记住上一次的失败签名，签名变了才返回需要写日志，
-/// 从失败恢复为正常时返回一次 Recovery。端口视图 2Hz 轮询，签名不变时完全不写日志。
+/// 从失败恢复为正常时返回一次 Recovery。端口视图按配置间隔轮询（默认 2Hz），签名不变时完全不写日志。
 ///
 /// 每次观察只用一次 Interlocked.Exchange 更新一个 long：不加锁、不分配对象。
 /// 正常只有轮询线程一个使用者，Interlocked 只是防止意外并发时状态撕裂。

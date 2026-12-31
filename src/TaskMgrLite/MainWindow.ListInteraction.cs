@@ -69,7 +69,10 @@ public partial class MainWindow
     private void OnGeneratorStatusChanged(object? sender, EventArgs e)
     {
         if (ProcessList.ItemContainerGenerator.Status == GeneratorStatus.ContainersGenerated)
+        {
+            ScheduleDeferredProcessColumns();
             QueueCommandLineScan();
+        }
     }
 
     /// <summary>
@@ -82,7 +85,7 @@ public partial class MainWindow
         _commandLineScanQueued = true;
 
         Dispatcher.BeginInvoke(
-            DispatcherPriority.Background,
+            DispatcherPriority.ApplicationIdle,
             new Action(() =>
             {
                 _commandLineScanQueued = false;

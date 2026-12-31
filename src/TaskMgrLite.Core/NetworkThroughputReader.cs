@@ -26,8 +26,11 @@ internal sealed unsafe class NetworkThroughputReader : IDisposable
         public bool Stale;
     }
 
-    private const int OffInOctets = 1208;
-    private const int OffOutOctets = 1280;
+    private static readonly int OffInOctets =
+        Marshal.OffsetOf<MetricsNative.MibIfRow2>(nameof(MetricsNative.MibIfRow2.InOctets)).ToInt32();
+
+    private static readonly int OffOutOctets =
+        Marshal.OffsetOf<MetricsNative.MibIfRow2>(nameof(MetricsNative.MibIfRow2.OutOctets)).ToInt32();
 
     private List<InterfaceState> _interfaces = new(16);
     private List<InterfaceState> _scratch = new(16);

@@ -1,11 +1,15 @@
 using System.Windows;
 using System.Windows.Controls;
 using TaskMgrLite.ViewModels;
+using TaskMgrLite.Views;
 
 namespace TaskMgrLite;
 
 public partial class MainWindow
 {
+    private NetworkView? _networkView;
+    private PerformanceView? _performanceViewControl;
+
     /// <summary>
     /// 三个顶层视图共用同一组 RadioButton。Checked 是唯一入口，鼠标、键盘和 UIA
     /// 的 SelectionItemPattern 都会走到这里。
@@ -34,8 +38,6 @@ public partial class MainWindow
 
     private void ShowProcessSection(MainViewModel vm)
     {
-        _performance?.Deactivate();
-
         ProcessHost.Visibility = Visibility.Visible;
         NetworkHost.Visibility = Visibility.Collapsed;
         PerformanceHost.Visibility = Visibility.Collapsed;
@@ -45,7 +47,11 @@ public partial class MainWindow
 
     private void ShowNetworkSection(MainViewModel vm)
     {
-        _performance?.Deactivate();
+        if (_networkView is null)
+        {
+            _networkView = new NetworkView { DataContext = vm.NetworkVM };
+            NetworkHost.Children.Add(_networkView);
+        }
 
         ProcessHost.Visibility = Visibility.Collapsed;
         NetworkHost.Visibility = Visibility.Visible;
@@ -56,23 +62,24 @@ public partial class MainWindow
 
     private void ShowPerformanceSection(MainViewModel vm)
     {
-        // 停掉 2Hz 端口轮询，并让 VM 的当前分区与实际可见分区保持一致。
+        // 分区状态和性能页生命周期（激活 / 假数据闩锁）都在 MainViewModel；
+        // 视图本身也延迟到首次进入时创建，避免启动时初始化整套图表。
         vm.ShowPerformanceCommand.Execute(null);
-
-        _performance ??= new PerformanceViewModel(Dispatcher);
-        PerformanceViewControl.DataContext = _performance;
-
-        if (!vm.UseRealData)
-            _performance.ShowUnavailable("假数据模式不读取真实性能数据");
 
         ProcessHost.Visibility = Visibility.Collapsed;
         NetworkHost.Visibility = Visibility.Collapsed;
-        PerformanceHost.Visibility = Visibility.Visible;
 
-        // PerformanceView 的 IsVisibleChanged 也会兜底 Activate。这里显式调用保证
-        // 即使以后把视图换掉，线程生命周期仍由导航驱动。
-        if (vm.UseRealData)
-            _performance.Activate();
+        if (_performanceViewControl is null)
+        {
+            _performanceViewControl = new PerformanceView { DataContext = vm.PerformanceVM };
+            PerformanceHost.Children.Add(_performanceViewControl);
+        }
+        else if (!ReferenceEquals(_performanceViewControl.DataContext, vm.PerformanceVM))
+        {
+            _performanceViewControl.DataContext = vm.PerformanceVM;
+        }
+
+        PerformanceHost.Visibility = Visibility.Visible;
     }
 
     private void OnExpanderClick(object sender, RoutedEventArgs e)
@@ -92,5 +99,19 @@ public partial class MainWindow
 
         if (vm.IsTreeMode) vm.SetFlatMode();
         else vm.SetTreeMode();
+    }
+
+    private void OnSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+
+        var dialog = new SettingsWindow(vm.Settings) { Owner = this };
+        if (dialog.ShowDialog() != true)
+            return;
+
+        bool saved = vm.ApplySettings(dialog.Result);
+        ShowToast(saved
+            ? "设置已保存并立即生效。"
+            : "设置已应用，但写入设置文件失败（下次启动可能不保留）。");
     }
 }

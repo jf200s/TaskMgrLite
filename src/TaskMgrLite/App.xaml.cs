@@ -99,8 +99,17 @@ public partial class App : Application
 
         StartupProbe.Begin();
 
-        var vm = new MainViewModel(useRealData: real, stats: stats, probeExit: probeExit, restore: restore);
+        AppSettings settings = AppSettingsStore.Load();
+        var vm = new MainViewModel(
+            useRealData: real,
+            stats: stats,
+            probeExit: probeExit,
+            restore: restore,
+            settings: settings);
         StartupProbe.Mark("vm-created");
+
+        // 首份进程快照与 MainWindow 的 XAML 初始化并行；Loaded 里的 Start 仍负责统计和探针收尾。
+        vm.StartData();
 
         var window = new MainWindow { DataContext = vm };
         window.Closed += (_, _) => vm.Dispose();
@@ -111,6 +120,8 @@ public partial class App : Application
         {
             StartupProbe.Mark("window-loaded");
             vm.Start();   // 真实模式下，数据就绪才有第一份可响应的时间戳
+            vm.ApplyLatestSnapshot();   // 提前采集若已产出快照，直接应用，不再空等一次 Dispatcher 回合。
+            window.ScheduleDeferredProcessColumns();
 
             if (diagSearch || diagSearchRestore || diagSearchEmpty)
             {

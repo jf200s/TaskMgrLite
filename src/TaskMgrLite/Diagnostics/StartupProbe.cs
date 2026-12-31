@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Threading;
 using TaskMgrLite.Core;
 
 namespace TaskMgrLite.Diagnostics;
@@ -73,5 +74,19 @@ public static class StartupProbe
         };
 
         CompositionTarget.Rendering += handler;
+    }
+
+    public static void ScheduleExit()
+    {
+        var quit = new DispatcherTimer(DispatcherPriority.Background)
+        {
+            Interval = TimeSpan.FromMilliseconds(3000)
+        };
+        quit.Tick += (_, _) =>
+        {
+            quit.Stop();
+            Application.Current.Shutdown();
+        };
+        quit.Start();
     }
 }

@@ -96,17 +96,28 @@ public static class PortOwnerIdentity
 /// <summary>
 /// 有界的端口 owner 身份缓存。PID 每轮只验证创建时间，只有首次出现或 PID 复用时
 /// 才读取完整映像路径。查询失败会移除旧值，避免同一个 PID 后续复用时沿用旧名称。
+///
+/// 线程安全：切走网络页再切回时，上一会话尚未结束的在途轮询可能与本会话并发调用
+/// Resolve；内部 LruCache 不加锁，所以入口用私有锁串行化，避免缓存结构被并发改写。
 /// </summary>
 public sealed class PortOwnerIdentityCache
 {
     private readonly LruCache<uint, ProcessIdentitySample> _entries;
+    private readonly object _gate = new();
 
     public PortOwnerIdentityCache(int capacity = 1024)
     {
         _entries = new LruCache<uint, ProcessIdentitySample>(capacity);
     }
 
-    public int Count => _entries.Count;
+    public int Count
+    {
+        get
+        {
+            lock (_gate)
+                return _entries.Count;
+        }
+    }
 
     public Dictionary<uint, string> Resolve(
         IReadOnlyList<PortEntry> entries,
@@ -127,37 +138,40 @@ public sealed class PortOwnerIdentityCache
         cacheHitCount = 0;
         var result = new Dictionary<uint, string>(pids.Count);
 
-        foreach (uint pid in pids)
+        lock (_gate)
         {
-            if (pid == 0 || pid == 4)
-                continue;
-
-            distinctOwnerCount++;
-
-            createTimeQueryCount++;
-            if (!queryLiveCreateTime(pid, out long createTime))
+            foreach (uint pid in pids)
             {
+                if (pid == 0 || pid == 4)
+                    continue;
+
+                distinctOwnerCount++;
+
+                createTimeQueryCount++;
+                if (!queryLiveCreateTime(pid, out long createTime))
+                {
+                    _entries.Remove(pid);
+                    continue;
+                }
+
+                if (_entries.TryGet(pid, out ProcessIdentitySample cached)
+                    && cached.CreateTime == createTime
+                    && cached.Name.Length > 0)
+                {
+                    cacheHitCount++;
+                    result[pid] = cached.Name;
+                    continue;
+                }
+
                 _entries.Remove(pid);
-                continue;
-            }
-
-            if (_entries.TryGet(pid, out ProcessIdentitySample cached)
-                && cached.CreateTime == createTime
-                && cached.Name.Length > 0)
-            {
-                cacheHitCount++;
-                result[pid] = cached.Name;
-                continue;
-            }
-
-            _entries.Remove(pid);
-            identityQueryCount++;
-            if (queryLiveIdentity(pid, out ProcessIdentitySample identity)
-                && identity.CreateTime == createTime
-                && identity.Name.Length > 0)
-            {
-                _entries.Set(pid, identity);
-                result[pid] = identity.Name;
+                identityQueryCount++;
+                if (queryLiveIdentity(pid, out ProcessIdentitySample identity)
+                    && identity.CreateTime == createTime
+                    && identity.Name.Length > 0)
+                {
+                    _entries.Set(pid, identity);
+                    result[pid] = identity.Name;
+                }
             }
         }
 

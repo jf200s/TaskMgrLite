@@ -90,6 +90,7 @@
                            VerticalAlignment="Center" />
 
                 <TextBlock Text="{Binding StatusText}"
+                           AutomationProperties.AutomationId="PerformanceStatus"
                            Foreground="{StaticResource TextMuted}"
                            HorizontalAlignment="Right"
                            VerticalAlignment="Center" />
@@ -311,7 +312,8 @@
                         </Grid>
 
                         <Grid Margin="0,10,0,0">
-                            <TextBlock Text="占用率 · 60 秒"
+                            <TextBlock Text="{Binding WindowLabel}"
+                                       AutomationProperties.AutomationId="PerformanceWindowLabel"
                                        Style="{StaticResource PerfSub}" />
                             <TextBlock Text="{Binding GpuScaleText}"
                                        Style="{StaticResource PerfSub}"

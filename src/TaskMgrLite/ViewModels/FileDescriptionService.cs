@@ -75,6 +75,17 @@ public sealed class FileDescriptionService : IDisposable
             Enqueue(new ProcKey(buffer[i].Pid, buffer[i].CreateTime));
     }
 
+    /// <summary>首帧后的空闲预热：仍只取前 48 项，不与真实数据首帧争用磁盘和 CPU。</summary>
+    public void EnqueueWarmupFromNodes(NodeRef[] nodes, int count)
+    {
+        if (_disposed || _warmupQueued) return;
+
+        _warmupQueued = true;
+        int limit = Math.Min(count, WarmupCount);
+        for (int i = 0; i < limit; i++)
+            Enqueue(nodes[i].Key);
+    }
+
     /// <summary>搜索词真正应用后，把当前进程集合加入队列，之后由快照补充新进程。</summary>
     public void EnqueueFromNodes(NodeRef[] nodes, int count)
     {

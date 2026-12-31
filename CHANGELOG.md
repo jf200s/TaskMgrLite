@@ -55,8 +55,16 @@
 - 新增端口 TCP4/TCP6/UDP4/UDP6 合成布局测试、截断表拒绝测试和磁盘读写字段合成偏移测试，生产解析器与测试共用同一字段读取路径。
 - `MainSection` 增加 `Performance`，性能页切换现在由统一顶层导航状态驱动，性能页不会再把 VM 状态伪装成 `Processes`。
 - `MainWindow.xaml.cs` 拆为窗口外壳、导航、进程操作和列表交互四个 partial 文件，保持 XAML 事件名和字段不变。
-- 文件描述服务改为分阶段加载：无搜索时只预热最多 48 个候选，搜索词真正应用且非空时加载当前进程集合，后续快照只补充新进程；原有按 `ProcKey` 和路径的有界缓存继续生效。
+- 文件描述服务改为分阶段加载：无搜索时在首个真实数据帧后空闲预热最多 48 个候选，搜索词真正应用且非空时加载当前进程集合，后续快照只补充新进程；原有按 `ProcKey` 和路径的有界缓存继续生效。
 - `release.ps1` 同时生成自包含 ReadyToRun 包和 framework-dependent 包。后者不带 .NET 运行时、不启用 ReadyToRun，包内 README 明确要求匹配的 .NET 11 Windows Desktop Runtime；两个包都生成 SHA256，发布工作流同时上传两种包。
+- 新增“设置”对话框（左侧导航底部按钮）与 `AppSettings`/`AppSettingsStore`：进程采集、网络端口轮询、性能采集三条管线可分别自定义间隔（200–10000ms），保存后立即生效并持久化到 `%LOCALAPPDATA%\TaskMgrLite\settings.json`，启动时读回；`ProcessCollector`/`MetricsSession` 用唤醒事件即时对齐新节拍，`NetworkViewModel.SetInterval` 重启单飞循环但保留已加载行与搜索状态，性能页折线窗口文案随间隔更新。`MainViewModel` 新增 `MainViewModel.Settings.cs` partial，基线由 716 修正为 713。
+- 性能 VM 所有权收归 `MainViewModel`：新增 `MainViewModel.Sections.cs` partial，`_performance`/`PerformanceVM` 与 `ShowProcesses`/`ShowNetwork`/`ShowPerformance`/`NotifySectionChanged` 都放回 VM，切分区时由 VM 自己的命令激活/停用，`ApplySettings` 直接调 `PerformanceVM.SetInterval` 并删掉 `SettingsChanged` 事件与窗口侧订阅；`MainWindow` 不再持有 `PerformanceViewModel`，只在首次进入性能页时注入 `PerformanceViewControl.DataContext` 并保留 `Visibility` 切换。`MainViewModel.cs` 从 713 降到 667 行，基线同步下调。
+- 启动首帧专项：首份进程采集提前与主窗口 XAML 初始化并行，`Loaded` 直接应用已产出的快照；网络和性能视图改为首次进入时才创建；无搜索文件描述预热与可见行命令行扫描移到首帧后的空闲期。保持“进程创建→真实列表首个绘制完成帧”的测量口径不变。启动入口拆到 `MainViewModel.Startup.cs`，`MainViewModel.cs` 行数基线随拆分降到 663。
+- 真实列表内容专项：首屏只为名称列生成真实数据容器，名称列首帧渲染后补回其余六列；PID、父 PID、CPU、内存、句柄和命令行六个后补列使用 `DisplayMemberBinding`，名称列保留树形模板。父 PID 与句柄通过文本 `Loaded` 处理恢复原 `TextMuted` 配色，命令行在同一时机恢复左对齐、灰色、截断和 ToolTip，不回退到完整单元格模板。探针分别记录真实名称首帧与完整七列首帧，避免用部分界面的较快数字代替完整界面。
+- 启动白屏修复：窗口首帧前 DWM 用重定向表面的默认白色填充未绘制内容，看起来就是白色空壳。已隔离确认与 Mica、`CompositionTarget.BackgroundColor` 无关（无 Mica、深色目标的对照构建同样出现纯白帧）。`OnSourceInitialized` 改用 `SetWindowCompositionAttribute` + `WCA_REDIRECTIONBITMAP_FILL_COLOR` 把该填充色设成 `#141417`；日志记录 `[dwm] fill=True`，24H2 以下失败静默忽略。连续 10 次启动录屏采样 0 白帧，未修复的对照构建 3 次中 2 次出现 99–100% 白帧。
+- 补列调度从 `ApplicationIdle` 改为名称列首帧渲染后按 `Loaded` 优先级立即执行：同机 12 对 A/B，完整七列首帧中位 1042.70ms→937.90ms（−104.8ms），名称首帧持平（768.65ms→777.95ms）。
+- 首屏树状态在集合 Reset 前写入，减少一轮容器修正；树展开小三角由完整按钮改为轻量文本控件，保留鼠标与键盘路径；共享画刷冻结，数字列右对齐、名称与命令行左对齐及原有两列灰色保持不变。
+- 描述缓存同步只在树形搜索帧执行：`SyncDescriptions` 增加 `needed` 参数，平铺与无搜索帧跳过整轮 `FileDescriptionService` LRU 查找（结果原本就无人读），行为不变。
 
 - 测试与诊断代码拆分为独立控制台工程 `tests/TaskMgrLite.Tests`：自带断言 runner，保持零 NuGet 依赖，不进入发布包。
 - 发布 exe 移除 `--selftest` / `--diag-perf` / `--diag-round3` / `--diag-round4` 实现；保留同名参数检测，命中时提示迁移并以退出码 2 结束。
@@ -68,6 +76,9 @@
 
 ### 修复
 
+- 高负载下进程列表周期性 250–400ms 的 UI 线程卡顿：`ApplySnapshot` 先对每个死行 `Rows.Remove`，churn 期每帧 33 个死行把 `Rows.Count` 从 537 压到 504，随后 `VisibleListSync` 以 desired 537 对比当前 504，差值 33 超过 `bulkThreshold`(32) 触发整表 `ReplaceAll`/Reset。改为只清死行缓存、不在 `Rows` 预删，由 `VisibleListSync` 按 key 差分删除；实验验证该路径的 UI 阻塞从 9 次（250–400ms）降为仅启动期 1 次，已补 ViewModel 层回归自检（33 死 + 33 新不触发 Reset）与负对照验证。
+- 网络端口页快速切走再切回时，旧会话尚未结束的在途轮询（`Task.Run` 已开始则不响应取消）会与新会话并发调用 `PortOwnerIdentityCache.Resolve`，而内部 `LruCache` 不加锁；入口加私有锁串行化。
+- `release.ps1` 在 Windows PowerShell 5.1 下跑到 framework-dependent 包的 finalize 阶段直接失败：`utf8NoBOM` 是 pwsh 7 专属编码值，且 README 提示正则含中文字面量，在 5.1 按 ANSI 读取无 BOM 脚本时变成乱码。改为 ASCII 锚点正则与 `[IO.File]`/`UTF8Encoding($false)` 写出，脚本恢复 ASCII-only。
 - 树形展开按钮点击无法折叠/展开：`ToggleExpanded` 把当前已展开状态多取反了一次，传给 `SetExpanded` 的目标状态恒等于原状态；键盘 Left/Right 直接调用 `SetExpanded` 所以不受影响。已修正并补 ViewModel 层回归自检与负对照变异。
 - 枚举失败或 SPI 结构解析异常时不再向 `SnapshotSlot` 发布空快照顶掉最后一份好数据，改由 `SampleFailed` 通知状态栏显示失败码、列表保留上一帧；CPU 基线时间只在成功帧推进，避免恢复后首帧 CPU 偏低。
 - `ProcessEnumerator` 把内核实际写入的 `returnLength` 传给解析器并校验其落在容量内；`TryParseInto` 要求 `nextOffset == 0` 正常收尾，拒绝奇数 `ImageName.Length`、非 8 字节对齐或越过 `returnLength` 的偏移/指针（不再静默返回半截结果）；`CommandLineReader` 同样拒绝奇数 `UNICODE_STRING.Length`。
@@ -76,10 +87,21 @@
 - 网络端口页的本地/远程地址列改用 `LocalPort` / `RemotePort` 数值属性排序，不再按端点字符串把 `"10000"` 排在 `"80"` 前。
 - 进程搜索支持文件描述：平铺与树形统一匹配映像名、文件描述和 PID（如搜 `UU` 可命中描述为“网易UU远程”的 `GameViewer.exe`）；新增独立 `FileDescriptionService` 后台预加载与按路径去重缓存，`ProcessFilter` 的 PID 子串判断改为栈上格式化保持展平零分配。
 - 文件描述读取在 `OpenProcess` 返回 `AccessDenied` 时新增极小提权回退：仅当当前进程已持有提升的管理员令牌时开启一次 `SeDebugPrivilege` 并重试一次 `OpenProcess`（成功或失败都不再重复开启）；非管理员、非 `AccessDenied` 及其他所有读取/结束进程流程完全不变。
+- `PortOwnerIdentityCache.Resolve` 并发回归修复：缓存内部 `LruCache` 不加锁，网络页快速切走再切回时旧会话在途轮询可能与新会话同时改写缓存；入口加私有锁串行化，`Count` 读取同步加锁。
+- `release.ps1` PowerShell 5.1 回归修复：framework-dependent 分支不再使用仅 pwsh 7 支持的 `-Encoding utf8NoBOM` 和含中文字面量的正则，改为 `[System.IO.File]::ReadAllText`/`WriteAllText` 配 `UTF8Encoding($false)`，正则只匹配 ASCII 锚点；脚本恢复纯 ASCII，Windows PowerShell 5.1 与 pwsh 7 均可解析并正确生成包内 README。
+- 文档一致性：`docs/ARCHITECTURE.md` 的分层守卫说明改为与实际一致（扫描 `TaskMgrLite.Core.dll` 全部类型，不再是“只扫描测试程序集”）；README 双包基线说明不再把三组不同轮次数据写成“上面两组”，标题去掉误导性的“更新于 2026-12-30”，并补自定义轮询与并发缓存的说明。
+- README 性能基线按 2026-12-30 重新实测（当前构建，含 Unreleased 改动）：自包含 R2R 两轮热启动中位 1269ms / 1177ms（首样本单列），framework-dependent 热启动中位 1190ms；115 秒长跑专用工作集 mean 71.6 / max 78.3MB、统计分配 mean 0.09MB/s（max 1.78MB/s），140 秒轮 max 83.2MB、统计分配 mean 0.34MB/s（t≈128s 一次 Gen0 回收附近 10.53MB/s 单点尖峰），Gen2=0；包体 137.7MB 解压 / 61.8MB zip、framework-dependent 0.47MB 解压 / 0.3MB zip。0.2.00 历史基线保留并明确分开不合并；同步更新“硬核特性”与“已知限制”中的启动、分配、体积与 800ms 目标表述。同日交替 A/B 对照显示 0.2.00 包与当前构建在同一时段无差异（启动中位 1817ms 对 1805ms；0.2.00 包当日专用工作集 max 83.1MB，同轮负载下 83MB 级别不是当前构建回归），README 已把 0.2.00 的 812ms/69MB 标注为低负载历史快照，避免读者误读为约 45% 的启动回归。
+- 原生互操作加固：`DxCoreGpuMonitor` 释放 `pAdapter` 改用 `try/finally`（`GetObjectForIUnknown` 抛异常时不再漏释放）；`NetworkThroughputReader` 的 `InOctets`/`OutOctets` 偏移改为 `Marshal.OffsetOf<MibIfRow2>` 从结构声明计算，不再写死 1208/1280；`QueryFullProcessImageNameW`/`LookupPrivilegeValueW`/`LookupAccountSidW` 增加 `ExactSpelling = true`。本机行为不变。
 
 ### 测试
 
+- 新增 `dead rows replace incrementally without reset` 回归自检：构造 537 行首帧 + 33 个退出 + 33 个新建，断言全程只首帧 Reset 一次、33 个新行全部进入且 33 个旧 key 从 `Rows` 移除；把旧实现（`ApplySnapshot` 里 `Rows.Remove`）临时注回时该用例失败（Reset 次数 2），恢复后 161 项自检通过。为测试入口在 `MainViewModel.Startup.cs` 增加 `internal ApplySnapshotForTest`。
 - 新增自检负对照脚本 `scripts/test-negative-control.ps1`（可选 `-Filter`）：临时向生产代码注入确定性 bug 并重新 `dotnet build`，确认 `--selftest` 命中预期 `[test] FAIL` 用例后按原始字节恢复并校验 SHA256；默认日志写 `%TEMP%`，不接进快速 `check.ps1`。
+- 端口 owner 缓存的并发回归与自定义轮询自检：`PortOwnerIdentityCache.Resolve` 加私有锁，覆盖快速切走/切回网络页时旧会话在途轮询与新会话并发 `Resolve` 的场景（`port owner cache handles concurrent resolve`）；`AppSettings` 归一/校验/解析/持久化、频率文案格式、`ApplySettings` 下发到 VM、`ProcessCollector`/`MetricsSession`/`PerformanceViewModel` 间隔钳制与折线窗口文案各有独立用例；性能 VM 所有权收归 `MainViewModel` 后新增 `performance vm owned by main viewmodel` 用例。
+- 新增 UIA 回归脚本 `scripts/test-performance-settings.ps1` 并接入 `check.ps1 -Ui` 与 `release.ps1 -Ui`：自动跑进程→性能→网络→进程三页切换（含懒创建性能 VM、走到端口页后性能页从树里消失）、打开设置对话框校验默认值/拒绝非法输入/自定义间隔即时生效（2.5Hz 进程、2.86Hz 网络、2Hz 性能且折线窗口变 30 秒）、设置持久化与恢复默认、关闭窗口后干净退出且退出码为 0；脚本启动前备份并移走用户 `settings.json`，`finally` 原样恢复。为可自动化补齐了 `PerformanceStatus`、`PerformanceWindowLabel`、`ModeText`、`SettingsSaveButton`、`SettingsCancelButton`、`SettingsResetButton` 的 `AutomationId`。
+- 启动专项新增 `startup data is idempotent` 回归；最终 `check.ps1 -Ui -StartupRuns 3` 通过：159 项自检 0 失败，文件规模 137 files / 0 failures / 0 warnings，`diag-perf`、`diag-round3`、`diag-round4`、树形/平铺选中、右键菜单、网络视图、性能/设置和三个搜索诊断均通过。
+- 启动专项最终同机 A→B→B→A 循环、每个版本 12 次热启动：优化前中位 1225.4ms（1179.3–1263.2），最终版 1146.1ms（1101.4–1202.1），减少 79.3ms，约 6.5%；没有达到 2 倍，也没有改测量口径。纯暗色对照只再快约 80ms，保留现有 Mica 外观；复合 R2R 热启动只再快约 70ms，却增加约 20MB 且本次冷启动更慢，未采用。原始 CSV 与完整门禁日志保存在 `artifacts/startup-opt/`。
+- 真实列表内容专项最终同机 A→B→B→A 循环、每个版本 16 次正式热启动（另 2 次预热不计）：真实名称首帧由 1211.1ms 降到 900.2ms，减少 310.9ms / 25.7%；完整七列首帧由 1211.1ms 降到 1183.15ms，减少 27.95ms / 2.3%；数据准备完成到名称首帧由 353.6ms 降到 70.1ms。最终 `check.ps1` 退出 0：138 个文件 0 失败 / 0 警告，Release 构建 0 警告 / 0 错误，159 项自检通过，三个诊断均退出 0。实际窗口检查七列、对齐、树折叠/展开与 PID 排序；配色处理确认在完整列首帧前生效。原始证据见 `artifacts/content-startup-opt/`。
 
 ## [0.1.05] - 2026-11-27
 

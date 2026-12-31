@@ -399,8 +399,15 @@ internal sealed class DxCoreGpuMonitor : IDisposable
                     continue;
                 }
 
-                var adapter = (DxCoreNative.IDXCoreAdapter1)Marshal.GetObjectForIUnknown(pAdapter);
-                Marshal.Release(pAdapter);
+                DxCoreNative.IDXCoreAdapter1 adapter;
+                try
+                {
+                    adapter = (DxCoreNative.IDXCoreAdapter1)Marshal.GetObjectForIUnknown(pAdapter);
+                }
+                finally
+                {
+                    Marshal.Release(pAdapter);
+                }
 
                 try
                 {
