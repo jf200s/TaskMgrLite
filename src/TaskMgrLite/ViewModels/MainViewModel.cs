@@ -470,6 +470,15 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
         bool restoreSelection = keepSelected is not null &&
                                 _visibility.DesiredKeys.Contains(keepSelected.KeyStruct);
 
+        for (int i = 0; i < desired.Count; i++)
+        {
+            FlatNode node = desired[i];
+            ProcessRowViewModel row = _table.Rows[node.Key];
+            row.Depth = node.Depth;
+            row.HasChildren = node.HasChildren;
+            row.IsExpanded = !_visibility.Collapsed.Contains(node.Key);
+        }
+
         if (Rows.Count == 0 && desired.Count > 0)
         {
             // 首屏一次 Reset，避免 500 次逐条通知
@@ -493,15 +502,6 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
                 bulkBuffer: _pendingAdds,
                 replaceAll: Rows.ReplaceAll,
                 forceReplaceAll: forceReset);
-        }
-
-        for (int i = 0; i < desired.Count; i++)
-        {
-            ProcessRowViewModel row = Rows[i];
-            FlatNode node = desired[i];
-            row.Depth = node.Depth;
-            row.HasChildren = node.HasChildren;
-            row.IsExpanded = !_visibility.Collapsed.Contains(node.Key);
         }
 
         if (restoreSelection && !ReferenceEquals(_selectedRow, keepSelected))

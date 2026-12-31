@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        PrepareDeferredProcessColumns();
 
         // 表头在 GridView 里是模板生成的，直接挂路由事件比给每列写 EventSetter 稳
         ProcessList.AddHandler(GridViewColumnHeader.ClickEvent, new RoutedEventHandler(OnHeaderClick));

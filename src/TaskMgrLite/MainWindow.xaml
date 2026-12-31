@@ -280,6 +280,15 @@
                   Margin="0"
                   SelectionMode="Single"
                   AlternationCount="2">
+            <ListView.Resources>
+                <!-- DisplayMemberBinding 生成的数字文本也保持原有的右对齐与行内边距。 -->
+                <Style TargetType="TextBlock">
+                    <Setter Property="HorizontalAlignment" Value="Right" />
+                    <Setter Property="Margin" Value="0,0,10,0" />
+                    <Setter Property="VerticalAlignment" Value="Center" />
+                    <EventSetter Event="Loaded" Handler="OnProcessCellTextLoaded" />
+                </Style>
+            </ListView.Resources>
             <ListView.View>
                 <GridView AllowsColumnReorder="True">
 
@@ -291,12 +300,14 @@
                             <DataTemplate>
                                 <StackPanel Orientation="Horizontal" Margin="8,0,0,0">
                                     <Border Width="{Binding IndentWidth}" />
-                                    <Button Style="{StaticResource GlyphButton}"
-                                            Content="{Binding ToggleGlyph}"
-                                            Click="OnExpanderClick"
-                                            Margin="0,0,2,0"
-                                            ToolTip="展开 / 折叠子进程" />
+                                    <TextBlock Style="{StaticResource GlyphText}"
+                                               Text="{Binding ToggleGlyph}"
+                                               MouseLeftButtonDown="OnExpanderClick"
+                                               Margin="0,0,2,0"
+                                               ToolTip="展开 / 折叠子进程" />
                                     <TextBlock Text="{Binding Name}"
+                                               HorizontalAlignment="Left"
+                                               Margin="0"
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center"
                                                ToolTip="{Binding Name}" />
@@ -305,91 +316,40 @@
                         </GridViewColumn.CellTemplate>
                     </GridViewColumn>
 
-                    <GridViewColumn Width="82" HeaderTemplate="{StaticResource SortHeaderTemplate}">
+                    <GridViewColumn Width="82" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding Pid}">
                         <GridViewColumn.Header>
                                 <views:SortHeaderInfo SortKey="Pid" Text="PID" />
                             </GridViewColumn.Header>
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding Pid}"
-                                           HorizontalAlignment="Right"
-                                           Margin="0,0,10,0"
-                                           VerticalAlignment="Center" />
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
                     </GridViewColumn>
 
-                    <GridViewColumn Width="86" HeaderTemplate="{StaticResource SortHeaderTemplate}">
+                    <GridViewColumn Width="86" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding ParentPid}">
                         <GridViewColumn.Header>
                                 <views:SortHeaderInfo SortKey="ParentPid" Text="父 PID" />
                             </GridViewColumn.Header>
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding ParentPid}"
-                                           HorizontalAlignment="Right"
-                                           Margin="0,0,10,0"
-                                           Foreground="{StaticResource TextMuted}"
-                                           VerticalAlignment="Center" />
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
                     </GridViewColumn>
 
-                    <GridViewColumn Width="82" HeaderTemplate="{StaticResource SortHeaderTemplate}">
+                    <GridViewColumn Width="82" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding CpuDisplay}">
                         <GridViewColumn.Header>
                                 <views:SortHeaderInfo SortKey="CpuPercent" Text="CPU %" />
                             </GridViewColumn.Header>
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding CpuDisplay}"
-                                           HorizontalAlignment="Right"
-                                           Margin="0,0,10,0"
-                                           VerticalAlignment="Center" />
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
                     </GridViewColumn>
 
-                    <GridViewColumn Width="104" HeaderTemplate="{StaticResource SortHeaderTemplate}">
+                    <GridViewColumn Width="104" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding MemoryDisplay}">
                         <GridViewColumn.Header>
                                 <views:SortHeaderInfo SortKey="MemoryMb" Text="内存（专用）" />
                             </GridViewColumn.Header>
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding MemoryDisplay}"
-                                           HorizontalAlignment="Right"
-                                           Margin="0,0,10,0"
-                                           VerticalAlignment="Center" />
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
                     </GridViewColumn>
 
-                    <GridViewColumn Width="78" HeaderTemplate="{StaticResource SortHeaderTemplate}">
+                    <GridViewColumn Width="78" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding HandleCount}">
                         <GridViewColumn.Header>
                                 <views:SortHeaderInfo SortKey="HandleCount" Text="句柄" />
                             </GridViewColumn.Header>
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding HandleCount}"
-                                           HorizontalAlignment="Right"
-                                           Margin="0,0,10,0"
-                                           Foreground="{StaticResource TextMuted}"
-                                           VerticalAlignment="Center" />
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
                     </GridViewColumn>
 
-                    <GridViewColumn Width="420" HeaderTemplate="{StaticResource SortHeaderTemplate}">
+                    <GridViewColumn Width="420" HeaderTemplate="{StaticResource SortHeaderTemplate}" DisplayMemberBinding="{Binding CommandLine}">
                         <GridViewColumn.Header>
                                 <views:SortHeaderInfo SortKey="CommandLine" Text="命令行" Opacity="0.55" ToolTip="命令行是懒加载，不支持排序" />
                             </GridViewColumn.Header>
-                        <GridViewColumn.CellTemplate>
-                            <DataTemplate>
-                                <TextBlock Text="{Binding CommandLine}"
-                                           Foreground="{StaticResource TextMuted}"
-                                           TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center"
-                                           ToolTip="{Binding CommandLine}" />
-                            </DataTemplate>
-                        </GridViewColumn.CellTemplate>
                     </GridViewColumn>
 
                 </GridView>

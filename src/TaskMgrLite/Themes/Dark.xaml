@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options"
                     xmlns:conv="clr-namespace:TaskMgrLite.Converters">
 
     <conv:SortArrowConverter x:Key="SortArrow" />
@@ -10,11 +11,12 @@
                     Opacity="{Binding Opacity}"
                     ToolTip="{Binding ToolTip}"
                     AutomationProperties.Name="{Binding Text}">
-            <TextBlock Text="{Binding Text}" />
+            <TextBlock Text="{Binding Text}" HorizontalAlignment="Left" Margin="0" />
             <TextBlock Margin="3,0,0,0"
                        MinWidth="10"
                        FontSize="10"
                        TextAlignment="Center"
+                       HorizontalAlignment="Left"
                        VerticalAlignment="Center"
                        Foreground="{DynamicResource Accent}">
                 <TextBlock.Text>
@@ -29,17 +31,17 @@
     </DataTemplate>
 
     <!-- ============ Palette ============ -->
-    <SolidColorBrush x:Key="AppBackground" Color="#141417" />
-    <SolidColorBrush x:Key="Surface"       Color="#1C1C22" />
-    <SolidColorBrush x:Key="SurfaceAlt"    Color="#25252D" />
-    <SolidColorBrush x:Key="BorderBrush"   Color="#31313A" />
-    <SolidColorBrush x:Key="TextPrimary"   Color="#E8E8EF" />
-    <SolidColorBrush x:Key="TextMuted"     Color="#9191A0" />
-    <SolidColorBrush x:Key="Accent"        Color="#5B9DFF" />
-    <SolidColorBrush x:Key="RowHover"      Color="#22222A" />
-    <SolidColorBrush x:Key="RowAlt"        Color="#191920" />
-    <SolidColorBrush x:Key="RowSelected"   Color="#2A3A54" />
-    <SolidColorBrush x:Key="ButtonHover"   Color="#2E2E37" />
+    <SolidColorBrush x:Key="AppBackground" Color="#141417" po:Freeze="True" />
+    <SolidColorBrush x:Key="Surface"       Color="#1C1C22" po:Freeze="True" />
+    <SolidColorBrush x:Key="SurfaceAlt"    Color="#25252D" po:Freeze="True" />
+    <SolidColorBrush x:Key="BorderBrush"   Color="#31313A" po:Freeze="True" />
+    <SolidColorBrush x:Key="TextPrimary"   Color="#E8E8EF" po:Freeze="True" />
+    <SolidColorBrush x:Key="TextMuted"     Color="#9191A0" po:Freeze="True" />
+    <SolidColorBrush x:Key="Accent"        Color="#5B9DFF" po:Freeze="True" />
+    <SolidColorBrush x:Key="RowHover"      Color="#22222A" po:Freeze="True" />
+    <SolidColorBrush x:Key="RowAlt"        Color="#191920" po:Freeze="True" />
+    <SolidColorBrush x:Key="RowSelected"   Color="#2A3A54" po:Freeze="True" />
+    <SolidColorBrush x:Key="ButtonHover"   Color="#2E2E37" po:Freeze="True" />
 
     <!-- ============ TextBox ============ -->
     <Style TargetType="TextBox">
@@ -248,6 +250,23 @@
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Foreground" Value="{StaticResource Accent}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- 进程行展开箭头：不需要按钮的焦点、命令和 ContentPresenter，保留相同点击与悬停反馈。 -->
+    <Style x:Key="GlyphText" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{StaticResource TextMuted}" />
+        <Setter Property="Width" Value="14" />
+        <Setter Property="Height" Value="16" />
+        <Setter Property="Padding" Value="0,1,0,0" />
+        <Setter Property="FontSize" Value="9" />
+        <Setter Property="TextAlignment" Value="Center" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Cursor" Value="Hand" />
         <Style.Triggers>
             <Trigger Property="IsMouseOver" Value="True">
                 <Setter Property="Foreground" Value="{StaticResource Accent}" />
