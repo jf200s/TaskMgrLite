@@ -458,7 +458,7 @@ public sealed partial class MainViewModel : ObservableObject, IDisposable
     /// </summary>
     private void RebuildFromCurrentNodes(bool forceReset = false)
     {
-        _table.SyncDescriptions(_fileDescriptions);
+        _table.SyncDescriptions(_fileDescriptions, IsTreeMode && !string.IsNullOrWhiteSpace(_appliedSearchText));
         _visibility.Rebuild(_flattener, _table.Nodes, _table.NodeCount, _viewMode,
             _sort, _table.OrderValues, _appliedSearchText, _table.Descriptions);
 

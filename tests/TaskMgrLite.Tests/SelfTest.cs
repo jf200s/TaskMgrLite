@@ -169,6 +169,7 @@ public static partial class SelfTest
         Check("row table applies snapshot and reuses rows", RowTableAppliesSnapshot);
         Check("row table treats pid reuse as a new row", RowTableTreatsPidReuseAsNewRow);
         Check("row table loads items and maps pids", RowTableLoadsItemsAndMapsPids);
+        Check("row table syncs descriptions only when needed", RowTableSyncsDescriptionsOnlyWhenNeeded);
         Check("tree visibility rebuilds tree and flat", TreeVisibilityRebuildsTreeAndFlat);
         Check("tree visibility prunes leaf collapse", TreeVisibilityPrunesLeafCollapse);
         Check("tree visibility keeps collapse while filtering", TreeVisibilityKeepsCollapseWhileFiltering);

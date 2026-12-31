@@ -132,9 +132,15 @@ public sealed class ProcessRowTable
         NodeCount = items.Length;
     }
 
-    /// <summary>重建可见序列前把描述缓存同步进 Nodes 对齐数组；假数据模式 source 为 null 时全置空。</summary>
-    public void SyncDescriptions(FileDescriptionService? source)
+    /// <summary>
+    /// 重建可见序列前把描述缓存同步进 Nodes 对齐数组；假数据模式 source 为 null 时全置空。
+    /// 只有树形搜索的 MarkIncluded 读这张表，调用方在平铺与无搜索帧传 false 跳过整轮 LRU 查找。
+    /// </summary>
+    public void SyncDescriptions(FileDescriptionService? source, bool needed)
     {
+        if (!needed)
+            return;
+
         for (int i = 0; i < NodeCount; i++)
             _descriptions[i] = source?.GetDescription(_nodes[i].Key);
     }

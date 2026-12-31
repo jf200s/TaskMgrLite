@@ -96,6 +96,22 @@ public static partial class SelfTest
         Equal(3, (int)table.Nodes[0].ParentPid, "loaded parent pid");
     }
 
+    private static void RowTableSyncsDescriptionsOnlyWhenNeeded()
+    {
+        var table = new ProcessRowTable();
+        var buffer = new[] { SampleForTable(1, 0, 10, "root.exe") };
+        table.BeginSnapshot(buffer, buffer.Length);
+
+        // 平铺与无搜索帧不读描述表：needed=false 不能碰已对齐数组，整轮 LRU 查找被跳过。
+        table.Descriptions[0] = "sentinel";
+        table.SyncDescriptions(source: null, needed: false);
+        EqualText("sentinel", table.Descriptions[0] ?? string.Empty, "unneeded sync leaves array untouched");
+
+        // 树形搜索帧必须把描述缓存同步进来；source 为 null 时清空旧值。
+        table.SyncDescriptions(source: null, needed: true);
+        True(table.Descriptions[0] is null, "needed sync clears stale description");
+    }
+
     private static ProcessSample SampleForTable(
         uint pid,
         uint parentPid,
