@@ -22,11 +22,12 @@ internal static class Program
         bool diagRound4 = HasFlag(args, "--diag-round4");
         bool diagPerf = HasFlag(args, "--diag-perf");
         bool diagBench = HasFlag(args, "--diag-bench");
+        bool diagFlatten = HasFlag(args, "--diag-flatten");
 
-        if (!selftest && !diagRound3 && !diagRound4 && !diagPerf && !diagBench)
+        if (!selftest && !diagRound3 && !diagRound4 && !diagPerf && !diagBench && !diagFlatten)
         {
             Console.Error.WriteLine(
-                "usage: TaskMgrLite.Tests.exe --selftest | --diag-perf | --diag-round3 | --diag-round4 | --diag-bench");
+                "usage: TaskMgrLite.Tests.exe --selftest | --diag-perf | --diag-round3 | --diag-round4 | --diag-bench | --diag-flatten");
             return 2;
         }
 
@@ -43,6 +44,8 @@ internal static class Program
                 failed = Round4Diagnostics.Run();
             else if (diagBench)
                 failed = ListSyncBenchmark.Run();
+            else if (diagFlatten)
+                failed = FlattenBenchmark.Run();
             else
                 failed = PerfDiagnostics.Run();
         }
