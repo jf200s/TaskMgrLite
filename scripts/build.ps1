@@ -1,6 +1,11 @@
 #Requires -Version 5.1
 # Round 0 build: normal Release build, then self-contained ReadyToRun publish.
 # Script is intentionally ASCII-only so Windows PowerShell 5.1 and pwsh behave identically.
+param(
+    # Composite R2R also precompiles WPF's own assemblies; costs ~19 MB of output
+    # but measured -67.5 ms median startup. Use -NoComposite for the lean build.
+    [switch]$NoComposite
+)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -28,8 +33,13 @@ if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
 # No PublishSingleFile: single-file extraction on first run adds 1-2s to cold start.
+# PublishReadyToRunComposite precompiles the WPF framework assemblies too, not just
+# this app: measured -67.5 ms median startup (60 paired runs, 95% CI -132..-29 ms)
+# at the cost of ~19 MB of extra output. Set -NoComposite for the smaller build.
+$r2rComposite = if ($NoComposite) { 'false' } else { 'true' }
 dotnet publish $proj -c Release -r win-x64 --self-contained true `
     -p:PublishReadyToRun=true `
+    -p:PublishReadyToRunComposite=$r2rComposite `
     -p:PublishSingleFile=false `
     -p:PublishTrimmed=false `
     -p:DebugType=None `
